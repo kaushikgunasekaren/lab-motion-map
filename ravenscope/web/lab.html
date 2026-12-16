@@ -1,0 +1,452 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>RavenScope Lab — how WiFi motion sensing works</title>
+<style>
+:root{
+  --bg:#05070d; --text:#f4f7fb; --dim:rgba(244,247,251,.62); --faint:rgba(244,247,251,.38);
+  --glass:rgba(255,255,255,.055); --stroke:rgba(255,255,255,.14); --stroke-hi:rgba(255,255,255,.28);
+  --teal:#2fe3cf; --blue:#6aa8ff; --indigo:#8a7dff; --amber:#ffc24a; --crit:#ff6b85; --slate:#9fb0c3;
+  --ui:-apple-system,BlinkMacSystemFont,"SF Pro Display","Helvetica Neue",system-ui,sans-serif;
+  --mono:ui-monospace,"SF Mono",Menlo,Monaco,Consolas,monospace;
+  --r:22px;
+}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--bg);color:var(--text);font-family:var(--ui);-webkit-font-smoothing:antialiased;
+  line-height:1.55;overflow-x:hidden}
+.aurora{position:fixed;inset:-20vmax;z-index:-2;filter:blur(70px) saturate(130%);pointer-events:none}
+.aurora b{position:absolute;border-radius:50%;opacity:.45;mix-blend-mode:screen}
+.aurora b:nth-child(1){width:50vmax;height:50vmax;left:-8vmax;top:-10vmax;background:radial-gradient(circle,#1ad6c0,transparent 62%)}
+.aurora b:nth-child(2){width:44vmax;height:44vmax;right:-8vmax;top:10vmax;background:radial-gradient(circle,#3b82f6,transparent 62%)}
+.aurora b:nth-child(3){width:46vmax;height:46vmax;left:20vmax;bottom:-20vmax;background:radial-gradient(circle,#6d5cff,transparent 62%)}
+
+.wrap{max-width:1120px;margin:0 auto;padding:0 20px 80px}
+.glass{background:var(--glass);-webkit-backdrop-filter:blur(30px) saturate(150%);backdrop-filter:blur(30px) saturate(150%);
+  border:1px solid var(--stroke);border-radius:var(--r);box-shadow:0 10px 40px rgba(0,0,0,.35),inset 0 1px 0 var(--stroke-hi)}
+
+/* sticky live strip */
+.strip{position:sticky;top:0;z-index:20;margin:0 -20px;padding:10px 20px;
+  background:rgba(5,7,13,.72);-webkit-backdrop-filter:blur(20px);backdrop-filter:blur(20px);
+  border-bottom:1px solid var(--stroke);display:flex;gap:14px;align-items:center;flex-wrap:wrap;font-size:13px}
+.strip .brand{font-weight:650;letter-spacing:.2px}
+.strip a{color:var(--dim);text-decoration:none;border:1px solid var(--stroke);padding:3px 10px;border-radius:99px}
+.strip a:hover{color:var(--text);border-color:var(--stroke-hi)}
+.chip{display:inline-flex;align-items:center;gap:7px;padding:3px 11px;border-radius:99px;border:1px solid var(--stroke);color:var(--dim);font-family:var(--mono);font-size:12px}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--slate);box-shadow:0 0 10px currentColor}
+.sp{flex:1}
+
+h1{font-size:clamp(30px,5vw,50px);line-height:1.08;letter-spacing:-.02em;margin:54px 0 14px;font-weight:700}
+h1 em{font-style:normal;background:linear-gradient(90deg,var(--teal),var(--blue),var(--indigo));-webkit-background-clip:text;background-clip:text;color:transparent}
+.lede{font-size:18px;color:var(--dim);max-width:760px;margin:0 0 6px}
+h2{font-size:26px;letter-spacing:-.01em;margin:68px 0 6px}
+.kicker{font:600 12px var(--mono);color:var(--teal);letter-spacing:.14em;text-transform:uppercase}
+p{color:var(--dim);margin:8px 0}
+p b,li b{color:var(--text);font-weight:600}
+code{font-family:var(--mono);font-size:.9em;background:rgba(255,255,255,.08);padding:1px 6px;border-radius:6px;color:var(--text)}
+
+.banner{margin:18px 0 0;padding:12px 16px;border-radius:14px;font-size:14px;display:none;border:1px solid}
+.banner.sim{display:block;color:var(--amber);border-color:rgba(255,194,74,.4);background:rgba(255,194,74,.08)}
+.banner.cal{display:block;color:var(--teal);border-color:rgba(47,227,207,.4);background:rgba(47,227,207,.08)}
+
+/* physics */
+.phys{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:18px;margin-top:20px;align-items:start}
+.phys .card{padding:14px}
+canvas{display:block;width:100%}
+#field{aspect-ratio:640/360;border-radius:14px;touch-action:none;cursor:grab;background:#070a14}
+#field.drag{cursor:grabbing}
+.side{display:flex;flex-direction:column;gap:14px}
+.side .card{padding:14px 16px}
+.side h3{margin:0 0 6px;font-size:13px;font-family:var(--mono);color:var(--faint);font-weight:600;letter-spacing:.08em;text-transform:uppercase}
+#phasor{aspect-ratio:1;width:100%}
+#trace{height:120px}
+.read{font:600 30px var(--mono);letter-spacing:-.02em}
+.read small{font-size:13px;color:var(--faint);font-weight:500}
+.btns{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+button,.seg label{font:500 13px var(--ui);color:var(--text);background:rgba(255,255,255,.07);border:1px solid var(--stroke);
+  padding:7px 14px;border-radius:99px;cursor:pointer}
+button:hover{border-color:var(--stroke-hi)}
+button.on{background:rgba(47,227,207,.16);border-color:rgba(47,227,207,.55);color:var(--teal)}
+.legend{display:flex;gap:16px;flex-wrap:wrap;font-size:12.5px;color:var(--dim);margin-top:10px}
+.legend i{display:inline-block;width:18px;height:3px;border-radius:2px;vertical-align:middle;margin-right:6px}
+.cap{font-size:13.5px;color:var(--dim);margin:10px 2px 0}
+
+/* pipeline */
+.sel{display:flex;gap:8px;flex-wrap:wrap;margin:14px 0 6px}
+.stage{display:grid;grid-template-columns:minmax(0,1fr) 330px;gap:18px;padding:16px;margin-top:14px;align-items:center}
+.stage canvas{height:150px}
+.stage .num{font:600 11px var(--mono);color:var(--teal);letter-spacing:.14em}
+.stage h3{margin:2px 0 4px;font-size:18px;letter-spacing:-.01em}
+.stage p{font-size:14px;margin:4px 0}
+.stage .live{font:500 13px var(--mono);color:var(--text);margin-top:8px;padding:8px 10px;border-radius:10px;background:rgba(255,255,255,.05);border:1px solid var(--stroke)}
+.formula{font:12.5px var(--mono);color:var(--blue)}
+
+.try{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:14px;margin-top:16px}
+.try .card{padding:16px}
+.try h4{margin:0 0 4px;font-size:15px}
+.try .n{font:600 11px var(--mono);color:var(--amber);letter-spacing:.12em}
+.try p{font-size:13.5px}
+.limits{margin-top:16px;padding:18px 20px}
+.limits li{color:var(--dim);margin:6px 0}
+ul{padding-left:20px;margin:8px 0}
+footer{margin-top:60px;color:var(--faint);font-size:13px}
+
+@media (max-width:860px){
+  .phys,.stage{grid-template-columns:1fr}
+  .side{flex-direction:row;flex-wrap:wrap}.side .card{flex:1 1 240px}
+}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}}
+</style>
+</head>
+<body>
+<div class="aurora"><b></b><b></b><b></b></div>
+
+<div class="wrap">
+<div class="strip">
+  <span class="brand">RavenScope Lab</span>
+  <a href="/">← radar dashboard</a>
+  <span class="sp"></span>
+  <span class="chip"><span class="dot" id="sdot"></span><span id="sstate">connecting…</span></span>
+  <span class="chip" id="sback">backend: –</span>
+  <span class="chip" id="slinks">links: –</span>
+</div>
+
+<h1>See WiFi <em>feel</em> a person move.</h1>
+<p class="lede">Your router fills the room with radio waves. They bounce off walls, furniture and you, and what arrives at your laptop is the sum of all those bounces. Move, and the sum changes. This page lets you play with that idea first, then watch it happen on your own WiFi, one processing step at a time.</p>
+
+<div class="banner" id="bnSim">You're looking at RavenScope's <b>built-in simulator</b>, not a real radio. Restart without <code>--simulate</code> to see your own WiFi.</div>
+<div class="banner" id="bnCal"></div>
+
+<!-- ============ PART 1: PHYSICS TOY ============ -->
+<h2><span class="kicker">Part 1 · The idea</span><br>Why a body changes the signal</h2>
+<p>Below is a top-down room. <b>Drag the router, laptop or person.</b> The colour map shows how strong the signal would be at every spot in the room. The bright and dark swirls are real: waves arriving from different paths add up in step in some places and cancel in others. This is called <b>multipath interference</b>. Put a person in the room and the whole pattern shifts.</p>
+
+<div class="phys">
+  <div class="glass card">
+    <canvas id="field" width="1280" height="720"></canvas>
+    <div class="legend">
+      <span><i style="background:#2fe3cf"></i>direct path</span>
+      <span><i style="background:#8a7dff"></i>wall bounces</span>
+      <span><i style="background:#ffc24a"></i>bounce off the person</span>
+    </div>
+    <div class="btns">
+      <button id="bPresent" class="on">Person in room</button>
+      <button id="bStill" class="on">Stand still</button>
+      <button id="bFidget">Fidget (±1 cm)</button>
+      <button id="bWalk">Walk around</button>
+    </div>
+    <p class="cap" id="physCap"></p>
+  </div>
+  <div class="side">
+    <div class="glass card">
+      <h3>What the laptop hears</h3>
+      <div class="read"><span id="rssiNow">–</span> <small>dBm</small></div>
+      <canvas id="trace" width="600" height="240"></canvas>
+      <p class="cap" style="margin-top:6px">Last 12 seconds. A still room draws a flat line. <b>Motion draws a wobble</b>, and that wobble is the only thing RavenScope measures.</p>
+    </div>
+    <div class="glass card">
+      <h3>Adding the waves up</h3>
+      <canvas id="phasor" width="500" height="500"></canvas>
+      <p class="cap" style="margin-top:6px">Each path is an arrow: length = strength, angle = where it is in its wave cycle. The <b style="color:#fff">white arrow</b> is their sum, which is the signal you receive.</p>
+    </div>
+  </div>
+</div>
+
+<p class="cap" style="max-width:820px">Why it's so sensitive: at 2.4 GHz one wavelength is only <b>12.5 cm</b>. Shift a reflecting body by 1 cm and that path's wave moves ~29° in its cycle (and 2 cm more on the way back), enough to visibly swing the sum. Your 5 GHz network is twice as sensitive. This is a simplified model (a 3 × 1.8 m flat room, 4 walls, one body). Real rooms have hundreds of paths, but the principle is identical.</p>
+
+<!-- ============ PART 2: LIVE PIPELINE ============ -->
+<h2><span class="kicker">Part 2 · Your WiFi, live</span><br>From raw signal to "someone moved"</h2>
+<p>These charts are fed by RavenScope's real processing pipeline, running on your connection right now. Each card is one stage, and each stage uses the output of the one above it. Pick which access point (router, mesh node, neighbour) to follow.</p>
+<div class="sel" id="linkSel"></div>
+
+<div class="glass stage">
+  <canvas id="c1"></canvas>
+  <div><div class="num">STAGE 1 · RAW SIGNAL</div><h3>What the radio reports</h3>
+    <p>RSSI: how strong the router's signal is at your laptop, in dBm (closer to 0 = stronger). It's jittery on its own: rate changes, beacon timing and noise cause random blips.</p>
+    <div class="live" id="l1"></div></div>
+</div>
+
+<div class="glass stage">
+  <canvas id="c2"></canvas>
+  <div><div class="num">STAGE 2 · DESPIKE</div><h3>Throw out the glitches</h3>
+    <p>A <b>Hampel filter</b> compares each reading with the median of its neighbours. If it's wildly off, it's treated as a glitch and replaced. <span style="color:var(--crit)">Red dots</span> mark readings that were rejected. The trade-off: during vigorous movement it also clips some genuine swings, so expect more red dots when you're moving.</p>
+    <div class="formula">if |x − median| &gt; 3·MAD → x = median</div>
+    <div class="live" id="l2"></div></div>
+</div>
+
+<div class="glass stage">
+  <canvas id="c3"></canvas>
+  <div><div class="num">STAGE 3 · BASELINE</div><h3>Learn what "normal" looks like</h3>
+    <p>A slow-moving average (the <span style="color:var(--amber)">amber line</span>) tracks the room's resting level. It adapts over about a minute, so slow changes such as temperature or a door left ajar fade into the baseline rather than registering as motion.</p>
+    <div class="formula">baseline ← 0.98·baseline + 0.02·x</div>
+    <div class="live" id="l3"></div></div>
+</div>
+
+<div class="glass stage">
+  <canvas id="c4"></canvas>
+  <div><div class="num">STAGE 4 · THE WOBBLE</div><h3>Keep only the fast changes</h3>
+    <p>Subtract the baseline from the cleaned signal. What's left is the <b>residual</b>: tiny fast fluctuations around zero. In an empty room it's a quiet hiss. When a body moves nearby it swings much wider.</p>
+    <div class="formula">residual = clean − baseline</div>
+    <div class="live" id="l4"></div></div>
+</div>
+
+<div class="glass stage">
+  <canvas id="c5"></canvas>
+  <div><div class="num">STAGE 5 · MOTION ENERGY</div><h3>How big is the wobble?</h3>
+    <p>The RMS of the last 16 residuals (~6 s). During calibration RavenScope measures your <i>quiet-room</i> noise floor (<span style="color:var(--slate)">grey line</span>). Only wobble well above the floor counts as motion, and gets squashed into a 0–1 score.</p>
+    <div class="formula">energy = 1 − exp(−(rms − floor) / 1.5·floor)</div>
+    <div class="live" id="l5"></div></div>
+</div>
+
+<div class="glass stage">
+  <canvas id="c6"></canvas>
+  <div><div class="num">STAGE 6 · DECISION</div><h3>Turn a number into a state</h3>
+    <p>The strongest trustworthy link sets the room's energy. A state machine with <b>hysteresis</b> and <b>debounce</b> then picks EMPTY / STILL / MOTION / ACTIVE, so it doesn't flicker when you pause for a second. Dashed lines are the thresholds; the strip underneath shows the state over time.</p>
+    <div class="live" id="l6"></div></div>
+</div>
+
+<!-- ============ PART 3: EXPERIMENTS ============ -->
+<h2><span class="kicker">Part 3 · Experiments</span><br>Try these on your own WiFi</h2>
+<div class="try">
+  <div class="glass card"><div class="n">1 · CALIBRATE</div><h4>Stay out of the way</h4><p>For the first ~30 s the system learns your quiet room. Sit very still or leave the room. Watch the grey noise floor in Stage 5 settle.</p></div>
+  <div class="glass card"><div class="n">2 · BLOCK THE LINK</div><h4>Walk between laptop and router</h4><p>This is the strongest case. Your body sits on the direct path and absorbs and scatters it. Watch Stage 4 fan out and the state jump to MOTION.</p></div>
+  <div class="glass card"><div class="n">3 · SMALL MOVEMENT</div><h4>Wave a hand over the laptop</h4><p>You're right next to the antenna, so even small movements perturb it. Then try typing only, and compare the energy.</p></div>
+  <div class="glass card"><div class="n">4 · STILL vs EMPTY</div><h4>Sit completely still</h4><p>Energy falls back toward the floor, and after ~6 s the state drops. A motionless person is nearly invisible to RSSI.</p></div>
+  <div class="glass card"><div class="n">5 · COMPARE LINKS</div><h4>Switch access points</h4><p>Use the buttons in Part 2. Links whose path you crossed light up; the others stay flat. That difference is the basis of the left/center/right estimate.</p></div>
+  <div class="glass card"><div class="n">6 · THE GOTCHA</div><h4>Turn a VPN on</h4><p>Only affects the <code>ping</code> backend, which times round-trips through the tunnel and smears out the local jitter that carries motion.</p></div>
+</div>
+
+<div class="glass limits">
+  <div class="kicker">Honest limits</div>
+  <ul>
+    <li><b>It senses disturbance, not people.</b> It can't tell you who, how many, or exactly where, only that the radio environment changed.</li>
+    <li><b>Still people are nearly invisible</b>, and pets, fans and other people's movement in neighbouring rooms also change the signal.</li>
+    <li><b>RSSI is one number per access point.</b> Breathing, heart rate and pose need <i>CSI</i> (per-subcarrier phase and amplitude), which commodity laptop drivers don't expose.</li>
+    <li>On Linux, <code>iw</code>/<code>nmcli</code> may only refresh the signal about once per second, so fast gestures can blur.</li>
+  </ul>
+</div>
+<footer>RavenScope Lab · everything runs locally, nothing leaves this machine.</footer>
+</div>
+
+<script>
+"use strict";
+const $=s=>document.querySelector(s);
+const COL={teal:'#2fe3cf',blue:'#6aa8ff',indigo:'#8a7dff',amber:'#ffc24a',crit:'#ff6b85',slate:'#9fb0c3'};
+const STATE_COL={EMPTY:COL.slate,STILL:COL.blue,MOTION:COL.amber,ACTIVE:COL.crit};
+const fmt=(x,d=1)=>(x>=0?'':'−')+Math.abs(x).toFixed(d);
+
+/* ---------- tiny canvas chart helper ---------- */
+function fit(cv){
+  const dpr=window.devicePixelRatio||1, w=cv.clientWidth, h=cv.clientHeight;
+  if(cv.width!==Math.round(w*dpr)||cv.height!==Math.round(h*dpr)){cv.width=Math.round(w*dpr);cv.height=Math.round(h*dpr)}
+  const ctx=cv.getContext('2d'); ctx.setTransform(dpr,0,0,dpr,0,0); return {ctx,w,h};
+}
+function chart(cv,o){
+  const {ctx,w,h}=fit(cv); ctx.clearRect(0,0,w,h);
+  const L=44,R=8,T=8,B=o.strip?22:10, pw=w-L-R, ph=h-T-B, N=o.N;
+  let lo=o.min,hi=o.max;
+  if(lo==null||hi==null){
+    let a=Infinity,b=-Infinity;
+    for(const s of o.series) for(const v of s.d){ if(v!=null&&isFinite(v)){a=Math.min(a,v);b=Math.max(b,v)} }
+    (o.hlines||[]).forEach(l=>{a=Math.min(a,l.y);b=Math.max(b,l.y)});
+    if(!isFinite(a)){a=0;b=1}
+    const span=Math.max(b-a,o.minSpan||1), mid=(a+b)/2;
+    if(lo==null) lo=mid-span*0.6; if(hi==null) hi=mid+span*0.6;
+  }
+  const X=i=>L+pw-(N-1-i)*(pw/(N-1)), Y=v=>T+ph-(v-lo)/(hi-lo)*ph;
+  // grid + labels
+  ctx.font='11px ui-monospace,Menlo,monospace'; ctx.fillStyle='rgba(244,247,251,.4)'; ctx.strokeStyle='rgba(255,255,255,.07)'; ctx.lineWidth=1;
+  for(let k=0;k<=2;k++){const v=lo+(hi-lo)*k/2,y=Y(v);ctx.beginPath();ctx.moveTo(L,y);ctx.lineTo(w-R,y);ctx.stroke();
+    ctx.textAlign='right';ctx.fillText((o.yfmt||(x=>x.toFixed(1)))(v),L-6,y+4)}
+  if(o.zero!=null&&o.zero>lo&&o.zero<hi){ctx.strokeStyle='rgba(255,255,255,.22)';ctx.beginPath();ctx.moveTo(L,Y(o.zero));ctx.lineTo(w-R,Y(o.zero));ctx.stroke()}
+  (o.hlines||[]).forEach(l=>{ if(l.y<lo||l.y>hi) return; ctx.strokeStyle=l.color;ctx.setLineDash([5,4]);ctx.beginPath();ctx.moveTo(L,Y(l.y));ctx.lineTo(w-R,Y(l.y));ctx.stroke();ctx.setLineDash([]);
+    ctx.fillStyle=l.color;ctx.textAlign='left';ctx.fillText(l.label,L+6,Y(l.y)-4)});
+  // series
+  for(const s of o.series){
+    const d=s.d; if(!d.length) continue; const off=N-d.length;
+    ctx.beginPath(); let started=false;
+    for(let i=0;i<d.length;i++){ const v=d[i]; if(v==null||!isFinite(v)) {started=false;continue}
+      const x=X(i+off), y=Y(Math.max(lo,Math.min(hi,v))); if(!started){ctx.moveTo(x,y);started=true}else ctx.lineTo(x,y)}
+    if(s.fill){ctx.save();ctx.lineTo(X(d.length-1+off),Y(Math.max(lo,0)));ctx.lineTo(X(off),Y(Math.max(lo,0)));ctx.closePath();ctx.globalAlpha=.16;ctx.fillStyle=s.color;ctx.fill();ctx.restore();ctx.beginPath();
+      started=false;for(let i=0;i<d.length;i++){const v=d[i];if(v==null)continue;const x=X(i+off),y=Y(Math.max(lo,Math.min(hi,v)));if(!started){ctx.moveTo(x,y);started=true}else ctx.lineTo(x,y)}}
+    ctx.strokeStyle=s.color; ctx.lineWidth=s.w||1.8; ctx.lineJoin='round'; ctx.globalAlpha=s.alpha||1; ctx.stroke(); ctx.globalAlpha=1;
+  }
+  (o.dots||[]).forEach(dt=>{const off=N-dt.d.length;ctx.fillStyle=dt.color;
+    dt.d.forEach((v,i)=>{ if(v==null) return; ctx.beginPath();ctx.arc(X(i+off),Y(Math.max(lo,Math.min(hi,v))),3.2,0,7);ctx.fill()})});
+  if(o.strip){const off=N-o.strip.length, bw=pw/(N-1)+1;
+    o.strip.forEach((st,i)=>{ctx.fillStyle=STATE_COL[st]||COL.slate;ctx.globalAlpha=.85;ctx.fillRect(X(i+off)-bw,h-B+6,bw+1,8);ctx.globalAlpha=1})}
+}
+
+/* ================= PART 1 : physics toy ================= */
+// Scale: 200 px = 1 m, so the room is 3.2 x 1.8 m and one 2.4 GHz wavelength (12.5 cm) = 25 px.
+const W=640,H=360,LAM=25,RHO=.6;
+const P={R:{x:60,y:70},L:{x:575,y:290},M:{x:310,y:200}};
+const sim={present:true,mode:'still',t0:performance.now(),mx:310,my:200};
+const field=$('#field'),fctx=field.getContext('2d');
+const heat=document.createElement('canvas'); const CELL=4; heat.width=W/CELL; heat.height=H/CELL; const hctx=heat.getContext('2d');
+
+function segDist(ax,ay,bx,by,px,py){const dx=bx-ax,dy=by-ay,t=Math.max(0,Math.min(1,((px-ax)*dx+(py-ay)*dy)/(dx*dx+dy*dy||1)));return Math.hypot(ax+t*dx-px,ay+t*dy-py)}
+function wallImages(r){return [
+  {ix:-r.x,iy:r.y,wall:'x0'},{ix:2*W-r.x,iy:r.y,wall:'x1'},{ix:r.x,iy:-r.y,wall:'y0'},{ix:r.x,iy:2*H-r.y,wall:'y1'}]}
+function paths(r,l,m,present){
+  const out=[]; const d=Math.hypot(r.x-l.x,r.y-l.y); let a=1/d;
+  if(present){const k=Math.max(0,Math.min(1,(32-segDist(r.x,r.y,l.x,l.y,m.x,m.y))/22));a*=1-.55*k*k*(3-2*k)}  // body shadowing the direct path (smooth)
+  out.push({len:d,amp:a,ph:0,kind:'direct'});
+  for(const im of wallImages(r)){const len=Math.hypot(im.ix-l.x,im.iy-l.y);out.push({len,amp:RHO/len,ph:Math.PI,kind:'wall',im})}
+  if(present){const d1=Math.hypot(r.x-m.x,r.y-m.y),d2=Math.hypot(m.x-l.x,m.y-l.y);out.push({len:d1+d2,amp:.8/(d1+d2),ph:Math.PI,kind:'body'})}
+  return out;
+}
+function sumField(ps){let re=0,im=0;for(const p of ps){const a=p.ph-2*Math.PI*p.len/LAM;re+=p.amp*Math.cos(a);im+=p.amp*Math.sin(a)}return {re,im,mag:Math.hypot(re,im)}}
+const dB=m=>Math.max(-95,20*Math.log10(m+1e-12));
+const ramp=[[0,[8,12,34]],[.35,[70,60,200]],[.65,[47,227,207]],[1,[240,255,250]]];
+function color(t){t=Math.max(0,Math.min(1,t));for(let i=1;i<ramp.length;i++){if(t<=ramp[i][0]){const [a,ca]=ramp[i-1],[b,cb]=ramp[i],u=(t-a)/(b-a);return ca.map((c,k)=>c+(cb[k]-c)*u)}}return ramp[3][1]}
+
+let heatKey='';
+function renderHeat(m){
+  const key=[P.R.x,P.R.y,P.L.x,P.L.y,m.x.toFixed(2),m.y.toFixed(2),sim.present].join();   // skip work if nothing moved
+  if(key===heatKey)return;heatKey=key;
+  const img=hctx.createImageData(heat.width,heat.height);
+  for(let j=0;j<heat.height;j++)for(let i=0;i<heat.width;i++){
+    const l={x:(i+.5)*CELL,y:(j+.5)*CELL};
+    const v=dB(sumField(paths(P.R,l,m,sim.present)).mag), c=color((v+78)/38), o=(j*heat.width+i)*4;
+    img.data[o]=c[0];img.data[o+1]=c[1];img.data[o+2]=c[2];img.data[o+3]=255;}
+  hctx.putImageData(img,0,0);
+}
+function reflectPt(im,l){ // where the bounce touches its wall
+  if(im.wall==='x0'||im.wall==='x1'){const wx=im.wall==='x0'?0:W,t=(wx-im.ix)/(l.x-im.ix);return {x:wx,y:im.iy+t*(l.y-im.iy)}}
+  const wy=im.wall==='y0'?0:H,t=(wy-im.iy)/(l.y-im.iy);return {x:im.ix+t*(l.x-im.ix),y:wy}}
+function line(c,pts,col,w,dash,alpha){c.save();c.strokeStyle=col;c.lineWidth=w;c.globalAlpha=alpha||1;c.setLineDash(dash||[]);c.beginPath();pts.forEach((p,i)=>i?c.lineTo(p.x,p.y):c.moveTo(p.x,p.y));c.stroke();c.restore()}
+
+function drawField(){
+  const s=field.width/W; fctx.setTransform(s,0,0,s,0,0);
+  fctx.imageSmoothingEnabled=true; fctx.drawImage(heat,0,0,W,H);
+  fctx.strokeStyle='rgba(255,255,255,.3)';fctx.lineWidth=3;fctx.strokeRect(1.5,1.5,W-3,H-3);
+  const m={x:sim.mx,y:sim.my};
+  for(const im of wallImages(P.R)){const rp=reflectPt(im,P.L);line(fctx,[P.R,rp,P.L],COL.indigo,1.3,[],.7)}
+  if(sim.present){const hit=segDist(P.R.x,P.R.y,P.L.x,P.L.y,m.x,m.y)<22;
+    line(fctx,[P.R,m,P.L],COL.amber,1.6,[],.95);
+    line(fctx,[P.R,P.L],COL.teal,hit?1.2:2.2,hit?[4,5]:[],hit?.6:1)}
+  else line(fctx,[P.R,P.L],COL.teal,2.2);
+  // router
+  fctx.fillStyle='#0b1020';fctx.strokeStyle='#fff';fctx.lineWidth=2;fctx.beginPath();fctx.arc(P.R.x,P.R.y,13,0,7);fctx.fill();fctx.stroke();
+  fctx.strokeStyle='#fff';fctx.lineWidth=1.6;for(const r of [5,9]){fctx.beginPath();fctx.arc(P.R.x,P.R.y+3,r,-2.4,-.74);fctx.stroke()}
+  // laptop
+  fctx.fillStyle='#0b1020';fctx.strokeStyle='#fff';fctx.lineWidth=2;fctx.beginPath();fctx.roundRect(P.L.x-16,P.L.y-11,32,22,4);fctx.fill();fctx.stroke();
+  fctx.beginPath();fctx.moveTo(P.L.x-21,P.L.y+16);fctx.lineTo(P.L.x+21,P.L.y+16);fctx.stroke();
+  // person
+  if(sim.present){fctx.fillStyle='rgba(255,194,74,.22)';fctx.strokeStyle=COL.amber;fctx.lineWidth=2;fctx.beginPath();fctx.arc(m.x,m.y,20,0,7);fctx.fill();fctx.stroke();
+    fctx.fillStyle=COL.amber;fctx.beginPath();fctx.arc(m.x,m.y-5,5,0,7);fctx.fill();fctx.beginPath();fctx.arc(m.x,m.y+9,9,Math.PI,0);fctx.fill()}
+  fctx.font='600 11px ui-monospace,Menlo,monospace';fctx.fillStyle='#fff';fctx.textAlign='center';
+  fctx.fillText('ROUTER',P.R.x,P.R.y-20);fctx.fillText('LAPTOP',P.L.x,P.L.y-20);
+  // scale
+  fctx.textAlign='left';fctx.fillStyle='rgba(255,255,255,.6)';fctx.fillText('1 m',W-232,H-10);fctx.fillRect(W-210,H-16,200,2);
+}
+
+function drawPhasor(){
+  const cv=$('#phasor'),{ctx,w,h}=fit(cv);ctx.clearRect(0,0,w,h);
+  const m={x:sim.mx,y:sim.my},ps=paths(P.R,P.L,m,sim.present);
+  // lay the arrows tip-to-tail in unit space, then fit the whole chain into the canvas
+  let ux=0,uy=0,x0=0,x1=0,y0=0,y1=0;const chain=[];
+  for(const p of ps){const a=p.ph-2*Math.PI*p.len/LAM,nx=ux+p.amp*Math.cos(a),ny=uy-p.amp*Math.sin(a);
+    chain.push([ux,uy,nx,ny,p.kind]);ux=nx;uy=ny;x0=Math.min(x0,ux);x1=Math.max(x1,ux);y0=Math.min(y0,uy);y1=Math.max(y1,uy)}
+  const pad=22,sc=Math.min((w-2*pad)/((x1-x0)||1e-9),(h-2*pad)/((y1-y0)||1e-9));
+  const ox=(w-(x1-x0)*sc)/2-x0*sc,oy=(h-(y1-y0)*sc)/2-y0*sc;
+  const T=(a,b)=>[ox+a*sc,oy+b*sc];
+  ctx.strokeStyle='rgba(255,255,255,.07)';ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(0,oy);ctx.lineTo(w,oy);ctx.moveTo(ox,0);ctx.lineTo(ox,h);ctx.stroke();
+  for(const [a,b,c,d,k] of chain){const [p,q]=T(a,b),[r,s]=T(c,d);arrow(ctx,p,q,r,s,k==='direct'?COL.teal:k==='body'?COL.amber:COL.indigo,2.2)}
+  const [sx,sy]=T(0,0),[ex,ey]=T(ux,uy);arrow(ctx,sx,sy,ex,ey,'#fff',3.2);
+}
+function arrow(c,x0,y0,x1,y1,col,w){c.strokeStyle=col;c.fillStyle=col;c.lineWidth=w;c.beginPath();c.moveTo(x0,y0);c.lineTo(x1,y1);c.stroke();
+  const a=Math.atan2(y1-y0,x1-x0),L=Math.min(8,Math.hypot(x1-x0,y1-y0)*.5);c.beginPath();c.moveTo(x1,y1);c.lineTo(x1-L*Math.cos(a-.4),y1-L*Math.sin(a-.4));c.lineTo(x1-L*Math.cos(a+.4),y1-L*Math.sin(a+.4));c.closePath();c.fill()}
+
+const trace=[];const TN=240;
+function gauss(){return (Math.random()+Math.random()+Math.random()-1.5)*1.15}
+function simTick(){
+  const t=(performance.now()-sim.t0)/1000;
+  if(sim.mode==='walk'){sim.mx=320+190*Math.sin(t*.45);sim.my=185+95*Math.sin(t*.7+1)}
+  else if(sim.mode==='fidget'){sim.mx=sim.bx+2*Math.cos(t*2.2);sim.my=sim.by+2*Math.sin(t*1.7)}   // 2 px = 1 cm
+  else {sim.mx=sim.bx??sim.mx;sim.my=sim.by??sim.my}
+  const v=dB(sumField(paths(P.R,P.L,{x:sim.mx,y:sim.my},sim.present)).mag)+gauss()*.35;
+  trace.push(v);if(trace.length>TN)trace.shift();
+  $('#rssiNow').textContent=fmt(v,1);
+  renderHeat({x:sim.mx,y:sim.my});drawField();drawPhasor();
+  chart($('#trace'),{series:[{d:trace,color:COL.teal,w:2}],N:TN,minSpan:6,yfmt:x=>x.toFixed(0)});
+}
+sim.bx=sim.mx;sim.by=sim.my;
+function setMode(m){sim.mode=m;if(m!=='walk'){sim.bx=sim.mx;sim.by=sim.my}
+  ['Still','Fidget','Walk'].forEach(n=>$('#b'+n).classList.toggle('on',n.toLowerCase()===m));updateCap()}
+$('#bStill').onclick=()=>setMode('still');$('#bFidget').onclick=()=>setMode('fidget');$('#bWalk').onclick=()=>setMode('walk');
+$('#bPresent').onclick=e=>{sim.present=!sim.present;e.target.classList.toggle('on',sim.present);updateCap()};
+function updateCap(){
+  $('#physCap').textContent=!sim.present?'Empty room: the only thing changing is a little random noise, so the trace is nearly flat.'
+   :sim.mode==='still'?'Person standing still: the pattern is frozen, so the trace is flat. (This is why still people are hard to detect.) Drag them, or the router/laptop, and watch the signal jump.'
+   :sim.mode==='fidget'?'Just ±1 cm of movement, and the trace already wobbles. This is how small motions like typing or breathing can leave a trace.'
+   :'Walking: the person crosses bright and dark zones, and the trace swings by several dB. The dip when they cross the teal line is their body blocking the direct path.'}
+let dragging=null;
+function pos(e){const r=field.getBoundingClientRect();return {x:(e.clientX-r.left)/r.width*W,y:(e.clientY-r.top)/r.height*H}}
+field.addEventListener('pointerdown',e=>{const p=pos(e);const c=[['R',P.R],['L',P.L],['M',{x:sim.mx,y:sim.my}]].filter(([k])=>k!=='M'||sim.present)
+  .map(([k,o])=>[k,Math.hypot(o.x-p.x,o.y-p.y)]).sort((a,b)=>a[1]-b[1])[0];
+  if(c&&c[1]<34){dragging=c[0];field.classList.add('drag');field.setPointerCapture(e.pointerId);if(c[0]==='M'&&sim.mode==='walk')setMode('still')}});
+field.addEventListener('pointermove',e=>{if(!dragging)return;const p=pos(e);p.x=Math.max(14,Math.min(W-14,p.x));p.y=Math.max(14,Math.min(H-14,p.y));
+  if(dragging==='M'){sim.bx=sim.mx=p.x;sim.by=sim.my=p.y}else{P[dragging].x=p.x;P[dragging].y=p.y}});
+field.addEventListener('pointerup',()=>{dragging=null;field.classList.remove('drag')});
+updateCap();setInterval(simTick,50);
+
+/* ================= PART 2 : live pipeline ================= */
+const N=300, hist={}, fused={e:[],st:[]}; let sel=null,last=null,lastTs=0,thr={still:.1,motion:.28,active:.62};
+function H_(b){return hist[b]||(hist[b]={raw:[],clean:[],base:[],res:[],rms:[],floor:[],en:[],ssid:'',rssi:0,spike:[]})}
+function push(a,v){a.push(v);if(a.length>N)a.shift()}
+function onState(s){
+  if(!s||!s.links||!s.links.length||s.ts===lastTs)return; lastTs=s.ts; last=s; thr=s.thresholds||thr;
+  for(const l of s.links){const h=H_(l.bssid);h.ssid=l.ssid;h.rssi=l.rssi;h.reliable=l.reliable;h.cur=l;
+    push(h.raw,l.rssi);push(h.clean,l.clean);push(h.base,l.baseline);push(h.res,l.residual);push(h.rms,l.rms);push(h.floor,l.floor);push(h.en,l.energy);
+    push(h.spike,Math.abs(l.rssi-l.clean)>1e-6?l.rssi:null)}
+  push(fused.e,s.energy);push(fused.st,s.state);
+  if(!sel||!hist[sel])sel=s.links[0].bssid;      // links arrive sorted strongest-first
+  renderSel();status(s);dirty=true;
+}
+function status(s){
+  $('#sstate').textContent=s.calibrating?'calibrating…':s.state;
+  const c=s.calibrating?COL.teal:STATE_COL[s.state];$('#sdot').style.background=c;$('#sdot').style.color=c;
+  $('#sback').textContent='backend: '+s.backend;$('#slinks').textContent='links: '+s.n_links;
+  $('#bnSim').style.display=s.backend==='simulate'?'block':'none';
+  const b=$('#bnCal');if(s.calibrating){b.className='banner cal';b.innerHTML='<b>Calibrating:</b> learning your quiet room. Please stay still or step away for ~'+Math.ceil(s.calib_remaining)+' s. Motion in this window is treated as normal.'}
+  else b.className='banner'}
+let selKey='';
+function renderSel(){
+  const items=(last?last.links:[]).map(l=>l.bssid+l.ssid);const key=items.join('|')+sel; if(key===selKey)return;selKey=key;
+  const box=$('#linkSel');box.innerHTML='';
+  for(const l of last.links){const b=document.createElement('button');b.className=l.bssid===sel?'on':'';
+    b.textContent=(l.ssid||'(hidden)')+'  '+Math.round(l.rssi)+' dBm';b.onclick=()=>{sel=l.bssid;selKey='';renderSel();dirty=true};box.appendChild(b)}}
+let dirty=false;
+const dbf=x=>x.toFixed(0);
+function drawPipeline(){
+  const h=hist[sel]; if(!h)return; const c=h.cur||{};
+  const N=Math.min(300,Math.max(30,h.raw.length));   // fill the width while the buffer is still warming up
+  chart($('#c1'),{series:[{d:h.raw,color:COL.blue}],N,minSpan:4,yfmt:dbf});
+  chart($('#c2'),{series:[{d:h.raw,color:COL.slate,alpha:.5,w:1.2},{d:h.clean,color:COL.teal}],dots:[{d:h.spike,color:COL.crit}],N,minSpan:4,yfmt:dbf});
+  chart($('#c3'),{series:[{d:h.clean,color:COL.teal,alpha:.7,w:1.4},{d:h.base,color:COL.amber,w:2.4}],N,minSpan:4,yfmt:dbf});
+  const rm=Math.max(2,...h.res.map(Math.abs));
+  chart($('#c4'),{series:[{d:h.res,color:COL.indigo}],N,min:-rm*1.2,max:rm*1.2,zero:0,yfmt:x=>x.toFixed(1)});
+  chart($('#c5'),{series:[{d:h.rms,color:COL.amber,fill:true},{d:h.floor,color:COL.slate,w:1.5}],N,min:0,minSpan:1.5,yfmt:x=>x.toFixed(1)});
+  chart($('#c6'),{series:[{d:fused.e,color:COL.teal,fill:true}],N,min:0,max:1,strip:fused.st,
+    hlines:[{y:thr.still,color:COL.blue,label:'still'},{y:thr.motion,color:COL.amber,label:'motion'},{y:thr.active,color:COL.crit,label:'active'}],yfmt:x=>x.toFixed(1)});
+  const n=h.spike.slice(-75).filter(v=>v!=null).length;
+  $('#l1').textContent=`now ${fmt(c.rssi,1)} dBm`;
+  $('#l2').textContent=`${n} spike${n===1?'':'s'} rejected in last ~30 s`;
+  $('#l3').textContent=`baseline ${fmt(c.baseline,1)} dBm`;
+  $('#l4').textContent=`residual ${c.residual>=0?'+':'−'}${Math.abs(c.residual).toFixed(2)} dB`;
+  $('#l5').textContent=`rms ${c.rms?.toFixed(2)} vs floor ${c.floor?.toFixed(2)} → energy ${c.energy?.toFixed(2)}`;
+  $('#l6').textContent=last?`room energy ${last.energy.toFixed(2)} → ${last.calibrating?'(calibrating)':last.state}`:'';
+}
+(function loop(){ if(dirty){dirty=false;drawPipeline()} requestAnimationFrame(loop) })();
+addEventListener('resize',()=>{dirty=true});
+
+const es=new EventSource('/api/stream');
+es.addEventListener('state',e=>{try{onState(JSON.parse(e.data))}catch(_){}});
+es.onerror=()=>{$('#sstate').textContent='disconnected'};
+</script>
+</body>
+</html>
