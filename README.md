@@ -186,3 +186,13 @@ positions, zone grid, optional blocked/noisy zones), then run:
 Each link votes for zones near the line between its two radios; the snapshot
 gains `zones`, `top_zone` and `top_zone_conf`. This is a coarse zone-level cue
 (never identity), and it is only as good as the node positions you enter.
+
+## MCP server (ask Claude about the lab)
+
+    pip install -e ".[mcp]"
+    raven-scope-mcp --url http://127.0.0.1:8731      # stdio transport
+
+Read-only tools: `get_room_state`, `get_zone_activity`, `get_node_health`,
+`get_recent_events`. Add it to an MCP client as a stdio server running that
+command. It reports where motion is and whether the room looks occupied; it
+does not identify or count people.

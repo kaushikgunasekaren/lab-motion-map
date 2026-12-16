@@ -59,7 +59,8 @@ class SensingEngine:
                  interval: float = 0.4, calibrate_seconds: float = 30.0,
                  state_cfg: Optional[StateConfig] = None,
                  ruview_note: str = "", ruview_installed: bool = False,
-                 lab: Optional[LabModel] = None):
+                 lab: Optional[LabModel] = None,
+                 min_floor: float = 0.3):
         self.backend = backend
         self.store = store
         self.interval = interval
@@ -67,6 +68,7 @@ class SensingEngine:
         self.procs: Dict[str, LinkProcessor] = {}
         self.order: List[str] = []
         self.lab: Optional[LabModel] = lab
+        self.min_floor = min_floor
         self.room = RoomState(state_cfg)
         self.anomaly = AnomalyZScore()
         self.snapshot = Snapshot(backend=backend.name,
@@ -133,7 +135,8 @@ class SensingEngine:
         for bssid, rssi in sample.links.items():
             if bssid not in self.procs:
                 self.procs[bssid] = LinkProcessor(
-                    bssid, ssid=sample.ssids.get(bssid, ""))
+                    bssid, ssid=sample.ssids.get(bssid, ""),
+                    min_floor=self.min_floor)
                 self.order.append(bssid)
             self.procs[bssid].push(rssi, calibrating)
 

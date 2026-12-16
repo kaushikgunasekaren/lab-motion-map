@@ -42,7 +42,7 @@ class MqttBackend(CaptureBackend):
     def __init__(self, host: str = "127.0.0.1", port: int = 1883,
                  topic: str = DEFAULT_TOPIC, username: Optional[str] = None,
                  password: Optional[str] = None, field: str = "rssi",
-                 stale_s: float = 12.0,
+                 stale_s: float = 6.0,
                  client_factory: Optional[Callable[[], object]] = None):
         self._host = host
         self._port = int(port)

@@ -105,7 +105,8 @@ def main(argv=None) -> int:
     engine = SensingEngine(
         backend=backend, store=store, interval=args.interval,
         calibrate_seconds=args.calibrate, state_cfg=StateConfig(),
-        ruview_note=rv.note, ruview_installed=rv.installed, lab=lab)
+        ruview_note=rv.note, ruview_installed=rv.installed, lab=lab,
+        min_floor=0.6 if backend.name == "mqtt" else 0.3)
     engine.start()
 
     if args.headless:

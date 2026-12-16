@@ -99,9 +99,13 @@ class LinkProcessor:
         baseline_alpha: float = 0.02,
         motion_window: int = 16,
         hampel_window: int = 7,
+        min_floor: float = 0.3,
     ):
         self.stats = LinkStats(bssid=bssid, ssid=ssid)
         self.hampel = Hampel(window=hampel_window)
+        # Lowest noise floor we will believe. Integer-dB RSSI flickers by 1 dB
+        # even in an empty room, so fixed nodes need a higher value.
+        self.min_floor = min_floor
         self.baseline_alpha = baseline_alpha
         self.detrended: Deque[float] = deque(maxlen=motion_window)
         # calibration noise floor for this link (set during calibrate())
@@ -136,14 +140,16 @@ class LinkProcessor:
             rms = abs(residual)
         s.raw_energy = rms
 
-        if calibrating:
+        # Skip the first window: rms is meaningless until the window fills and
+        # the baseline EMA has settled, and it would inflate/skew the floor.
+        if calibrating and s.samples > self.detrended.maxlen:
             self.noise_cal.append(rms)
             # provisional noise floor while calibrating
             self.noise_floor = _median(self.noise_cal) if self.noise_cal else rms
 
         # Coherence gate: a link is trustworthy if it actually moves above its
         # own calibrated noise floor. Dead/echoey links contribute ~nothing.
-        floor = max(self.noise_floor, 0.3)
+        floor = max(self.noise_floor, self.min_floor)
         s.floor = floor
         excess = max(0.0, rms - floor)
         # squash into 0..~1 with a soft knee at ~3x the floor
@@ -156,8 +162,10 @@ class LinkProcessor:
         if self.noise_cal:
             # use a high-ish percentile so normal jitter doesn't read as motion
             vals = sorted(self.noise_cal)
-            idx = min(len(vals) - 1, int(0.75 * len(vals)))
-            self.noise_floor = max(vals[idx], 0.3)
+            idx = min(len(vals) - 1, int(0.95 * len(vals)))
+            # 1.15x margin: with many links, the max over links of normal
+            # jitter otherwise crosses the floor and reads as motion.
+            self.noise_floor = max(vals[idx] * 1.15, self.min_floor)
 
 
 class AnomalyZScore:
