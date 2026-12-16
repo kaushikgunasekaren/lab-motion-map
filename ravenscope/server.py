@@ -1,9 +1,11 @@
 """Local web server (stdlib only).
 
-Serves the single-file dashboard and three endpoints:
+Serves the dashboard pages and these endpoints:
   GET /                -> dashboard
   GET /api/state       -> current snapshot (JSON)
   GET /api/history     -> recent motion track + events + occupancy heatmap
+  GET /api/lab         -> lab model geometry (404 without --lab)
+  GET /map             -> zone map page
   GET /api/stream      -> Server-Sent Events: live snapshots + discrete events
 
 No framework, no websockets — just http.server + SSE so it runs anywhere Python
@@ -47,6 +49,12 @@ class _Handler(BaseHTTPRequestHandler):
             return self._serve_file("index.html", "text/html; charset=utf-8")
         if path == "/lab":
             return self._serve_file("lab.html", "text/html; charset=utf-8")
+        if path == "/map":
+            return self._serve_file("map.html", "text/html; charset=utf-8")
+        if path == "/api/lab":
+            if self.lab is None:
+                return self._send(404, b'{"error":"no lab model; start with --lab"}')
+            return self._send(200, json.dumps(self.lab.to_dict()).encode())
         if path == "/api/state":
             return self._send(200, json.dumps(self.engine.get_snapshot()).encode())
         if path == "/api/history":
@@ -123,9 +131,10 @@ class _Handler(BaseHTTPRequestHandler):
 
 
 def make_server(engine: SensingEngine, store: Optional[Store],
-                host: str = "127.0.0.1", port: int = 8731) -> ThreadingHTTPServer:
+                host: str = "127.0.0.1", port: int = 8731,
+                lab=None) -> ThreadingHTTPServer:
     handler = type("BoundHandler", (_Handler,),
-                   {"engine": engine, "store": store})
+                   {"engine": engine, "store": store, "lab": lab})
     httpd = ThreadingHTTPServer((host, port), handler)
     httpd.daemon_threads = True
     return httpd

@@ -4,8 +4,11 @@
 hub router. RavenScope's `mqtt` backend turns each node into one link and runs its normal
 pipeline on it.
 
-> **Status: untested on hardware.** The Python side is tested against a real MQTT broker
-> with a simulated node. The sketch has not been compiled or flashed.
+> **Status: compiles, not yet flashed.** The Python side is tested against a real MQTT broker
+> with a simulated node. The sketch builds for ESP32 Dev Module with arduino-cli (esp32 core
+> 4.0.0, PubSubClient 2.8): 73 % of flash, 15 % of RAM. It has not run on a board.
+
+    arduino-cli compile --fqbn esp32:esp32:esp32 firmware/rssi_node
 
 ## 1. Broker
 
@@ -28,6 +31,9 @@ For anything shared, set `allow_anonymous false` and give each node its own logi
 
     pip install "raven-scope[mqtt]"
     raven-scope --backend mqtt --mqtt-host 192.168.1.10 --no-browser
+
+Add `--lab lab.json` (copy `lab.example.json` and put in your room size, hub, node
+positions and zones) to get the zone map at `http://localhost:8731/map`.
 
 Open `http://localhost:8731/lab`. Each node appears as a link named `w1 -> hub`.
 Stay still for the calibration period (`--calibrate`, default 30 s), then walk between

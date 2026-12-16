@@ -45,6 +45,13 @@ class Snapshot:
     thresholds: dict = field(default_factory=dict)
     ruview_note: str = ""
     ruview_installed: bool = False
+    # zone map (only when a lab model is loaded)
+    zone: str = ""
+    zone_conf: float = 0.0
+    zones: List[dict] = field(default_factory=list)
+    heat: List[float] = field(default_factory=list)
+    grid: List[int] = field(default_factory=list)
+    peak: Optional[List[float]] = None
 
     def to_dict(self) -> dict:
         return self.__dict__.copy()
@@ -54,8 +61,10 @@ class SensingEngine:
     def __init__(self, backend: CaptureBackend, store: Optional[Store] = None,
                  interval: float = 0.4, calibrate_seconds: float = 30.0,
                  state_cfg: Optional[StateConfig] = None,
-                 ruview_note: str = "", ruview_installed: bool = False):
+                 ruview_note: str = "", ruview_installed: bool = False,
+                 mapper=None):
         self.backend = backend
+        self.mapper = mapper          # labmodel.ZoneMapper, optional
         self.store = store
         self.interval = interval
         self.calibrate_seconds = calibrate_seconds
@@ -72,6 +81,7 @@ class SensingEngine:
         self._lock = threading.Lock()
         self._listeners: List[Callable[[dict], None]] = []
         self._t_start = 0.0
+        self._zone_prev = ""
 
     # -- lifecycle ---------------------------------------------------------
     def start(self) -> None:
@@ -139,6 +149,13 @@ class SensingEngine:
         z, is_anom = self.anomaly.push(fused)
         state, transition = self.room.update(fused, now=sample.ts)
 
+        zmap = {}
+        if self.mapper is not None:
+            zmap = self.mapper.locate({b: s.energy for b, s in link_stats.items()})
+            # name a zone only once calibrated and while the room reads as moving
+            if calibrating or state in ("EMPTY", "STILL"):
+                zmap["zone"], zmap["zone_conf"] = "", 0.0
+
         # build link view sorted by signal strength
         links_view = []
         for b in self.order:
@@ -181,6 +198,7 @@ class SensingEngine:
                         "active": self.room.cfg.active_enter},
             ruview_note=self.snapshot.ruview_note,
             ruview_installed=self.snapshot.ruview_installed,
+            **zmap,
         )
         with self._lock:
             self.snapshot = snap
@@ -190,9 +208,15 @@ class SensingEngine:
             self.store.log_sample(sample.ts, fused, state, len(sample.links), z)
             if transition:
                 self.store.log_event(sample.ts, "transition", transition)
+            if zmap.get("zone") and zmap["zone"] != self._zone_prev:
+                self.store.log_event(sample.ts, "zone", zmap["zone"])
             if is_anom:
                 self.store.log_event(
                     sample.ts, "anomaly", f"z={z:.1f} energy={fused:.2f}")
+
+        if zmap.get("zone") and zmap["zone"] != self._zone_prev:
+            self._emit_event("zone", zmap["zone"], sample.ts)
+        self._zone_prev = zmap.get("zone", "")
 
         if transition:
             self._emit_event("transition", transition, sample.ts)

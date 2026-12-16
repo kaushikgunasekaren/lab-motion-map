@@ -6,6 +6,7 @@ import sys
 from typing import Optional
 
 from .base import CaptureBackend, Sample
+from .labsim import LabSimBackend
 from .linux import LinuxBackend
 from .macos import MacOSBackend
 from .mqtt import MqttBackend
@@ -16,7 +17,7 @@ from .windows import WindowsBackend
 __all__ = [
     "CaptureBackend", "Sample", "select_backend",
     "LinuxBackend", "MacOSBackend", "WindowsBackend", "PingBackend",
-    "SimulateBackend", "MqttBackend",
+    "SimulateBackend", "MqttBackend", "LabSimBackend",
 ]
 
 
@@ -35,10 +36,11 @@ def _native_backend(iface: Optional[str], allow_sudo: bool) -> Optional[CaptureB
 
 def select_backend(kind: str = "auto", iface: Optional[str] = None,
                    allow_sudo: bool = False, ping_host: Optional[str] = None,
-                   mqtt: Optional[dict] = None) -> CaptureBackend:
+                   mqtt: Optional[dict] = None,
+                   lab=None) -> CaptureBackend:
     """Pick a capture backend.
 
-    kind: auto | linux | macos | windows | ping | simulate | mqtt
+    kind: auto | linux | macos | windows | ping | simulate | mqtt | labsim
     'auto' tries the OS-native RSSI backend, then falls back to the universal
     ping-jitter proxy so SOMETHING always works. 'mqtt' is never auto-picked;
     `mqtt` holds its options (host, port, topic, username, password).
@@ -46,6 +48,10 @@ def select_backend(kind: str = "auto", iface: Optional[str] = None,
     kind = (kind or "auto").lower()
     if kind == "simulate":
         return SimulateBackend()
+    if kind == "labsim":
+        if lab is None:
+            raise RuntimeError("labsim backend needs a lab model: --lab lab.json")
+        return LabSimBackend(lab)
     if kind == "mqtt":
         b = MqttBackend(**(mqtt or {}))
         if not b.available():

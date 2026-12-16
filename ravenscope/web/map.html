@@ -1,0 +1,212 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>RavenScope — lab zone map</title>
+<style>
+:root{
+  --bg:#05070d; --text:#f4f7fb; --dim:rgba(244,247,251,.62); --faint:rgba(244,247,251,.38);
+  --glass:rgba(255,255,255,.055); --stroke:rgba(255,255,255,.14); --stroke-hi:rgba(255,255,255,.28);
+  --teal:#2fe3cf; --blue:#6aa8ff; --indigo:#8a7dff; --amber:#ffc24a; --crit:#ff6b85; --slate:#9fb0c3;
+  --ui:-apple-system,BlinkMacSystemFont,"SF Pro Display","Helvetica Neue",system-ui,sans-serif;
+  --mono:ui-monospace,"SF Mono",Menlo,Monaco,Consolas,monospace;
+  --r:22px;
+}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--bg);color:var(--text);font-family:var(--ui);-webkit-font-smoothing:antialiased;line-height:1.5}
+.wrap{max-width:1180px;margin:0 auto;padding:0 20px 60px}
+.glass{background:var(--glass);border:1px solid var(--stroke);border-radius:var(--r);
+  box-shadow:0 10px 40px rgba(0,0,0,.35),inset 0 1px 0 var(--stroke-hi)}
+.strip{position:sticky;top:0;z-index:20;margin:0 -20px;padding:10px 20px;background:rgba(5,7,13,.85);
+  border-bottom:1px solid var(--stroke);display:flex;gap:14px;align-items:center;flex-wrap:wrap;font-size:13px}
+.strip .brand{font-weight:650}
+.strip a{color:var(--dim);text-decoration:none;border:1px solid var(--stroke);padding:3px 10px;border-radius:99px}
+.strip a:hover{color:var(--text);border-color:var(--stroke-hi)}
+.chip{display:inline-flex;align-items:center;gap:7px;padding:3px 11px;border-radius:99px;border:1px solid var(--stroke);
+  color:var(--dim);font-family:var(--mono);font-size:12px}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--slate)}
+.sp{flex:1}
+h1{font-size:28px;letter-spacing:-.01em;margin:28px 0 4px}
+.lede{color:var(--dim);margin:0 0 18px;max-width:820px}
+.grid{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:18px;align-items:start}
+@media (max-width:860px){.grid{grid-template-columns:1fr}}
+.card{padding:14px}
+canvas{display:block;width:100%;border-radius:14px;background:#070a14}
+.big{font-size:30px;font-weight:700;letter-spacing:-.01em;margin:2px 0}
+.label{font:600 11px var(--mono);color:var(--faint);letter-spacing:.12em;text-transform:uppercase}
+.zrow{display:grid;grid-template-columns:1fr 46px;gap:4px 8px;align-items:center;margin:8px 0;font-size:13px}
+.bar{grid-column:1/3;height:6px;border-radius:3px;background:rgba(255,255,255,.08);overflow:hidden}
+.bar i{display:block;height:100%;background:var(--teal);transition:width .3s}
+.zrow.hot .bar i{background:var(--amber)}
+.zrow span:last-child{font-family:var(--mono);color:var(--dim);text-align:right}
+.note{color:var(--faint);font-size:12.5px;margin-top:12px}
+.banner{padding:10px 14px;border-radius:12px;font-size:14px;margin:0 0 14px;border:1px solid;display:none}
+.banner.on{display:block;color:var(--amber);border-color:rgba(255,194,74,.4);background:rgba(255,194,74,.08)}
+.legend{display:flex;gap:14px;flex-wrap:wrap;font-size:12px;color:var(--dim);margin-top:10px}
+.legend i{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:5px;vertical-align:-1px}
+</style>
+</head>
+<body>
+<div class="wrap">
+<div class="strip">
+  <span class="brand">RavenScope · zone map</span>
+  <a href="/">dashboard</a>
+  <a href="/lab">how it works</a>
+  <span class="sp"></span>
+  <span class="chip"><span class="dot" id="sdot"></span><span id="sstate">connecting…</span></span>
+  <span class="chip" id="sback">backend: –</span>
+  <span class="chip" id="slinks">links: –</span>
+</div>
+
+<h1 id="title">Lab zone map</h1>
+<p class="lede">Each line is one node's link to the hub; it brightens with that link's motion energy.
+The shading spreads each link's energy over the floor near its line, and each zone's score is the mean shading inside it.
+This shows roughly where motion is, not who or how many.</p>
+
+<div class="banner" id="banner"></div>
+
+<div class="grid">
+  <div class="glass card">
+    <canvas id="map"></canvas>
+    <div class="legend">
+      <span><i style="background:var(--indigo)"></i>hub</span>
+      <span><i style="background:var(--teal)"></i>node</span>
+      <span><i style="background:var(--amber)"></i>strongest cell</span>
+    </div>
+  </div>
+  <div class="glass card">
+    <div class="label">Motion is in</div>
+    <div class="big" id="zone">–</div>
+    <div class="label" id="zconf">&nbsp;</div>
+    <div style="height:14px"></div>
+    <div class="label">Zone scores</div>
+    <div id="zones"></div>
+    <p class="note">A zone is named only after calibration and while the room state is MOTION or ACTIVE.
+    A still person mostly does not show up.</p>
+  </div>
+</div>
+</div>
+
+<script>
+const cv=document.getElementById('map'), ctx=cv.getContext('2d');
+let lab=null, st=null;
+const css=n=>getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+const STATE_COL={EMPTY:'--slate',STILL:'--blue',MOTION:'--teal',ACTIVE:'--amber'};
+const PAD=26;
+
+function heatColor(v){                         // 0..1 -> transparent -> teal -> amber
+  v=Math.max(0,Math.min(1,v));
+  if(v<.5){const a=v*2;return `rgba(47,227,207,${(a*.55).toFixed(3)})`}
+  const a=(v-.5)*2;
+  const r=Math.round(47+(255-47)*a),g=Math.round(227+(194-227)*a),b=Math.round(207+(74-207)*a);
+  return `rgba(${r},${g},${b},${(.55+.3*a).toFixed(3)})`;
+}
+
+function layout(){
+  const w=cv.clientWidth, h=Math.round(w*lab.room.height/lab.room.width);
+  const dpr=window.devicePixelRatio||1;
+  cv.style.height=h+'px'; cv.width=w*dpr; cv.height=h*dpr;
+  ctx.setTransform(dpr,0,0,dpr,0,0);
+  const s=Math.min((w-2*PAD)/lab.room.width,(h-2*PAD)/lab.room.height);
+  return {w,h,s,X:x=>PAD+x*s,Y:y=>PAD+y*s};
+}
+
+function draw(){
+  if(!lab) return;
+  const {w,h,s,X,Y}=layout();
+  ctx.clearRect(0,0,w,h);
+
+  // heat grid
+  if(st && st.heat && st.heat.length && st.grid){
+    const [nx,ny]=st.grid, cw=lab.room.width/nx, ch=lab.room.height/ny;
+    const top=Math.max(.35,...st.heat);       // keep faint noise faint
+    for(let j=0;j<ny;j++)for(let i=0;i<nx;i++){
+      const v=st.heat[j*nx+i]/top; if(v<.04) continue;
+      ctx.fillStyle=heatColor(v);
+      ctx.fillRect(X(i*cw),Y(j*ch),cw*s+.5,ch*s+.5);
+    }
+  }
+
+  // room
+  ctx.strokeStyle=css('--stroke-hi'); ctx.lineWidth=1.5;
+  ctx.strokeRect(X(0),Y(0),lab.room.width*s,lab.room.height*s);
+
+  // zones
+  const scores={}; (st&&st.zones||[]).forEach(z=>scores[z.name]=z.score);
+  ctx.font=`600 12px ${css('--ui')}`;
+  lab.zones.forEach(z=>{
+    const hot=st&&st.zone===z.name;
+    ctx.setLineDash(hot?[]:[5,5]);
+    ctx.strokeStyle=hot?css('--amber'):'rgba(255,255,255,.3)'; ctx.lineWidth=hot?2:1;
+    ctx.strokeRect(X(z.x0),Y(z.y0),(z.x1-z.x0)*s,(z.y1-z.y0)*s);
+    ctx.setLineDash([]);
+    ctx.fillStyle=hot?css('--amber'):css('--dim');
+    ctx.fillText(z.name,X(z.x0)+7,Y(z.y0)+16);
+  });
+
+  // links
+  const energy={}; (st&&st.links||[]).forEach(l=>energy[l.bssid]=l);
+  const hub=lab.hub;
+  Object.entries(lab.nodes).forEach(([id,p])=>{
+    const l=energy[id+'>hub'], e=l?Math.min(1,l.energy):0;
+    ctx.strokeStyle=l?`rgba(47,227,207,${(.18+.82*e).toFixed(3)})`:'rgba(255,255,255,.12)';
+    ctx.lineWidth=1+4*e; ctx.setLineDash(l?[]:[3,5]);
+    ctx.beginPath(); ctx.moveTo(X(p.x),Y(p.y)); ctx.lineTo(X(hub.x),Y(hub.y)); ctx.stroke();
+    ctx.setLineDash([]);
+  });
+
+  // nodes + hub
+  ctx.font=`600 11px ${css('--mono')}`;
+  Object.entries(lab.nodes).forEach(([id,p])=>{
+    const live=!!energy[id+'>hub'];
+    ctx.fillStyle=live?css('--teal'):css('--slate');
+    ctx.beginPath(); ctx.arc(X(p.x),Y(p.y),6,0,7); ctx.fill();
+    ctx.fillStyle=live?css('--text'):css('--faint');
+    const tx=X(p.x)+(p.x>lab.room.width/2?-26:10), ty=Y(p.y)+(p.y>lab.room.height/2?-9:16);
+    ctx.fillText(id,tx,ty);
+  });
+  ctx.fillStyle=css('--indigo');
+  ctx.beginPath(); ctx.arc(X(hub.x),Y(hub.y),8,0,7); ctx.fill();
+  ctx.fillStyle=css('--text'); ctx.fillText('hub',X(hub.x)+11,Y(hub.y)+4);
+
+  // strongest cell
+  if(st && st.peak && st.zone){
+    ctx.strokeStyle=css('--amber'); ctx.lineWidth=2;
+    ctx.beginPath(); ctx.arc(X(st.peak[0]),Y(st.peak[1]),10,0,7); ctx.stroke();
+  }
+}
+
+function panel(){
+  const sdot=document.getElementById('sdot');
+  sdot.style.background=css(STATE_COL[st.state]||'--slate');
+  document.getElementById('sstate').textContent=st.calibrating?`calibrating ${Math.ceil(st.calib_remaining)}s`:st.state;
+  document.getElementById('sback').textContent='backend: '+st.backend;
+  document.getElementById('slinks').textContent=`links: ${st.n_links}`;
+  document.getElementById('zone').textContent=st.calibrating?'calibrating…':(st.zone||(st.state==='EMPTY'?'nobody moving':'–'));
+  document.getElementById('zconf').textContent=st.zone?`share of zone scores ${Math.round(st.zone_conf*100)} %`:' ';
+  const max=Math.max(.3,...(st.zones||[]).map(z=>z.score));
+  document.getElementById('zones').innerHTML=(st.zones||[]).map(z=>
+    `<div class="zrow${z.name===st.zone?' hot':''}"><span>${esc(z.name)}</span><span>${z.score.toFixed(2)}</span>
+     <div class="bar"><i style="width:${Math.min(100,z.score/max*100).toFixed(1)}%"></i></div></div>`).join('');
+  const b=document.getElementById('banner');
+  const sim=st.backend==='labsim'||st.backend==='simulate';
+  b.className='banner'+(sim?' on':'');
+  b.textContent=sim?'Simulated data: a virtual walker tours the zones. This is not a real measurement.':'';
+}
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+
+fetch('/api/lab').then(r=>{if(!r.ok)throw 0;return r.json()}).then(m=>{
+  lab=m; document.getElementById('title').textContent=m.name; draw();
+}).catch(()=>{
+  const b=document.getElementById('banner'); b.className='banner on';
+  b.textContent='No lab model loaded. Start RavenScope with --lab lab.json (see lab.example.json).';
+});
+
+const es=new EventSource('/api/stream');
+es.addEventListener('state',e=>{try{st=JSON.parse(e.data);panel();draw()}catch(_){}});
+addEventListener('resize',draw);
+</script>
+</body>
+</html>

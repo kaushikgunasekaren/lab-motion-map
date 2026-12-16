@@ -1,0 +1,206 @@
+"""Lab model and zone mapper.
+
+The lab model says where things are: the room outline, the hub router, each
+ESP32 node and the named zones people care about ("bench A", "door", ...).
+It is a small JSON file (stdlib only, no YAML dependency):
+
+    {
+      "name": "Robotics lab",
+      "room":  {"width": 10.0, "height": 7.0},          # metres
+      "hub":   {"x": 5.0, "y": 3.5},
+      "nodes": {"w1": {"x": 0.5, "y": 0.5}, ...},
+      "zones": [{"name": "Bench A", "x0": 0, "y0": 0, "x1": 3, "y1": 3.5}, ...]
+    }
+
+Zone mapping uses the radio tomographic imaging idea: a body mostly disturbs a
+link when it stands inside the thin ellipse around the straight line between
+the two radios. Each link's motion energy is spread over the floor cells near
+its line, weighted by how close each cell is to that line, then normalised by
+how many links cover the cell. The result is a coarse heat map. Each zone's
+score is the mean heat over its cells.
+
+This replaces RavenScope's order-based left/centre/right guess when a lab
+model is given. It is still coarse: with RSSI and a few links, expect the
+right zone for one walker, not a position.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+from dataclasses import dataclass, field
+from typing import Dict, List, Optional, Tuple
+
+
+@dataclass
+class Zone:
+    name: str
+    x0: float
+    y0: float
+    x1: float
+    y1: float
+
+    def contains(self, x: float, y: float) -> bool:
+        return self.x0 <= x <= self.x1 and self.y0 <= y <= self.y1
+
+
+@dataclass
+class LabModel:
+    name: str
+    width: float
+    height: float
+    hub: Tuple[float, float]
+    nodes: Dict[str, Tuple[float, float]]
+    zones: List[Zone] = field(default_factory=list)
+
+    @classmethod
+    def from_dict(cls, d: dict) -> "LabModel":
+        room = d.get("room") or {}
+        width = float(room["width"])
+        height = float(room["height"])
+        if width <= 0 or height <= 0:
+            raise ValueError("room width and height must be positive")
+
+        def point(p, what):
+            x, y = float(p["x"]), float(p["y"])
+            if not (0 <= x <= width and 0 <= y <= height):
+                raise ValueError(f"{what} at ({x}, {y}) is outside the room")
+            return (x, y)
+
+        hub = point(d["hub"], "hub")
+        nodes = {str(k): point(v, f"node {k}") for k, v in (d.get("nodes") or {}).items()}
+        if not nodes:
+            raise ValueError("lab model needs at least one node")
+        zones = []
+        for z in d.get("zones") or []:
+            x0, x1 = sorted((float(z["x0"]), float(z["x1"])))
+            y0, y1 = sorted((float(z["y0"]), float(z["y1"])))
+            zones.append(Zone(str(z["name"]), x0, y0, x1, y1))
+        return cls(str(d.get("name", "Lab")), width, height, hub, nodes, zones)
+
+    @classmethod
+    def load(cls, path: str) -> "LabModel":
+        with open(path, "r", encoding="utf-8") as f:
+            return cls.from_dict(json.load(f))
+
+    def to_dict(self) -> dict:
+        return {
+            "name": self.name,
+            "room": {"width": self.width, "height": self.height},
+            "hub": {"x": self.hub[0], "y": self.hub[1]},
+            "nodes": {k: {"x": x, "y": y} for k, (x, y) in self.nodes.items()},
+            "zones": [{"name": z.name, "x0": z.x0, "y0": z.y0,
+                       "x1": z.x1, "y1": z.y1} for z in self.zones],
+        }
+
+    def link_ends(self, link: str) -> Optional[Tuple[Tuple[float, float], Tuple[float, float]]]:
+        """Endpoints of a backend link name such as ``w1>hub`` or ``w1>w2``."""
+        a, _, b = link.partition(">")
+        pa = self.nodes.get(a) or (self.hub if a == "hub" else None)
+        pb = self.nodes.get(b) or (self.hub if b == "hub" else None)
+        if pa is None or pb is None or pa == pb:
+            return None
+        return pa, pb
+
+
+def excess_path(px: float, py: float, a: Tuple[float, float], b: Tuple[float, float]) -> float:
+    """How much longer the path a -> p -> b is than a -> b (metres).
+
+    Zero on the line between the radios; constant on each ellipse around it.
+    """
+    d_ab = math.hypot(b[0] - a[0], b[1] - a[1])
+    return math.hypot(px - a[0], py - a[1]) + math.hypot(px - b[0], py - b[1]) - d_ab
+
+
+class ZoneMapper:
+    """Turns per-link motion energy into a floor heat map and zone scores."""
+
+    def __init__(self, model: LabModel, cell: float = 0.25, width: float = 0.6,
+                 min_score: float = 0.15):
+        """
+        cell      : grid cell size in metres.
+        width     : excess path length (m) at which a link's weight falls to
+                    about 37 %. Bigger spreads each link over a wider band.
+        min_score : below this, no zone is named as the hot zone.
+        """
+        self.model = model
+        self.cell = cell
+        self.width = width
+        self.min_score = min_score
+        self.nx = max(1, int(math.ceil(model.width / cell)))
+        self.ny = max(1, int(math.ceil(model.height / cell)))
+        self._centres = [((i + 0.5) * model.width / self.nx,
+                          (j + 0.5) * model.height / self.ny)
+                         for j in range(self.ny) for i in range(self.nx)]
+        self._weights: Dict[str, Optional[List[float]]] = {}
+        self._zone_cells: List[List[int]] = []
+        for z in model.zones:
+            idx = [k for k, (x, y) in enumerate(self._centres) if z.contains(x, y)]
+            if not idx:      # zone smaller than a cell: use the nearest cell
+                cx, cy = (z.x0 + z.x1) / 2, (z.y0 + z.y1) / 2
+                idx = [min(range(len(self._centres)),
+                           key=lambda k: math.hypot(self._centres[k][0] - cx,
+                                                    self._centres[k][1] - cy))]
+            self._zone_cells.append(idx)
+
+    def _link_weights(self, link: str) -> Optional[List[float]]:
+        if link not in self._weights:
+            ends = self.model.link_ends(link)
+            if ends is None:
+                self._weights[link] = None
+            else:
+                a, b = ends
+                self._weights[link] = [
+                    math.exp(-excess_path(x, y, a, b) / self.width)
+                    for (x, y) in self._centres]
+        return self._weights[link]
+
+    def known_links(self, links) -> List[str]:
+        return [l for l in links if self._link_weights(l) is not None]
+
+    def heat(self, energies: Dict[str, float]) -> List[float]:
+        """Per-cell heat, row by row (y), ``nx`` cells per row.
+
+        Each cell gets the weighted mean energy of the links that pass near
+        it. Cells that no link covers stay at zero rather than inheriting a
+        far-away link's energy.
+        """
+        n = len(self._centres)
+        num = [0.0] * n
+        den = [0.0] * n
+        for link, e in energies.items():
+            w = self._link_weights(link)
+            if w is None:
+                continue
+            e = max(0.0, float(e))
+            for k in range(n):
+                wk = w[k]
+                if wk > 1e-3:
+                    num[k] += wk * e
+                    den[k] += wk
+        # den >= 1 near a link; damp cells only grazed by a link's tail
+        return [num[k] / max(den[k], 1.0) if den[k] > 0 else 0.0 for k in range(n)]
+
+    def zone_scores(self, heat: List[float]) -> List[float]:
+        return [sum(heat[k] for k in idx) / len(idx) for idx in self._zone_cells]
+
+    def locate(self, energies: Dict[str, float]) -> dict:
+        """Heat map, zone scores and the hottest zone for one tick."""
+        heat = self.heat(energies)
+        scores = self.zone_scores(heat)
+        hot, conf = "", 0.0
+        if scores:
+            i = max(range(len(scores)), key=lambda k: scores[k])
+            total = sum(scores)
+            if scores[i] >= self.min_score and total > 0:
+                hot, conf = self.model.zones[i].name, scores[i] / total
+        peak = max(range(len(heat)), key=lambda k: heat[k]) if heat else -1
+        return {
+            "zone": hot,
+            "zone_conf": round(conf, 2),
+            "zones": [{"name": z.name, "score": round(s, 3)}
+                      for z, s in zip(self.model.zones, scores)],
+            "heat": [round(h, 3) for h in heat],
+            "grid": [self.nx, self.ny],
+            "peak": list(self._centres[peak]) if peak >= 0 and heat[peak] > 0 else None,
+        }

@@ -5,15 +5,19 @@ A passive motion map for a lab: ESP32 boards around a room report Wi-Fi signal s
 This repo starts from RavenScope and adds:
 
 - **`mqtt` capture backend** (`ravenscope/capture/mqtt.py`): each ESP32 node becomes one RavenScope link. Run with `raven-scope --backend mqtt --mqtt-host <broker>`.
-- **ESP32 node sketch** (`firmware/`): publishes a node's link signal strength 5 times a second. **Not yet compiled or flashed on real hardware.**
+- **ESP32 node sketch** (`firmware/`): publishes a node's link signal strength 5 times a second. Compiles for ESP32 Dev Module (arduino-cli, esp32 core 4.0.0, PubSubClient 2.8); **not yet flashed on real hardware.**
 - **`/lab` explainer page**: an interactive walk-through of multipath physics and of each processing stage, fed by your live signal. The engine now exposes the intermediate stages for it.
+- **Lab model and zone map** (`ravenscope/labmodel.py`, `lab.example.json`, `/map`): a JSON file gives the room size, hub, node positions and named zones. Each link's motion energy is spread over the floor near the straight line between its node and the hub (radio tomographic imaging weighting), and each zone gets the mean of that heat. The hottest zone is named while the room reads MOTION or ACTIVE. Run with `--lab lab.json`; the page is at `/map`, the geometry at `/api/lab`, and the snapshot gains `zone`, `zones`, `heat` and `peak`.
+- **`labsim` backend**: a virtual walker tours the zones of a lab model and shadows the links it crosses, with 1 dB steps like the ESP32. Try it with `raven-scope --backend labsim --lab lab.example.json`. It is a simulator, and the page says so.
 - **Unit tests** (`tests/`): `python -m unittest discover tests`.
 
-Planned, not built yet: a stored lab model (`lab.yaml`) with zones and a walkable map, a zone mapper to replace RavenScope's order-based left/centre/right estimate, a tracker, `lab/map/#` publishing, and an MCP server.
+Planned, not built yet: a tracker (smoothing the zone over time), `lab/map/#` publishing, an MCP server, and a way to draw the lab model in the browser instead of editing JSON.
 
 **Honest limits.** Passive sensing shows where motion is, not who it is. Expect one trackable walker at about 1.5 m error, blurring of several people, and a still person mostly missed. It senses people who have not opted in, so tell everyone who works in the lab that it is running.
 
 Tested so far: the backend against a real MQTT broker with simulated nodes (links appear by node name, motion raises the state to ACTIVE, and it settles afterwards). With a short 10-second calibration and 1 dB RSSI steps, the noise floor was underestimated and caused some false MOTION in quiet periods; use the default 30-second calibration.
+
+Zone map, in the simulator only (example lab, 6 nodes, 8 seeds): while the walker is moving inside a zone, a zone is named 82 % of the time and it is the right one 72 % of the time. After the walker leaves, RavenScope's room state can stay ACTIVE for up to about 20 s (the slow baseline absorbs the walker's shadowing, and the return to normal reads as motion), and a zone stays named during that time. Real-hardware numbers will differ.
 
 ---
 

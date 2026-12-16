@@ -22,6 +22,7 @@ import webbrowser
 from .capture import select_backend
 from .capture.ruview_csi import probe as probe_ruview
 from .engine import SensingEngine
+from .labmodel import LabModel, ZoneMapper
 from .server import make_server
 from .state import StateConfig
 from .store import Store
@@ -41,7 +42,7 @@ def main(argv=None) -> int:
         description="Turn your laptop's WiFi into a live motion/presence radar.")
     p.add_argument("--backend", default="auto",
                    choices=["auto", "linux", "macos", "windows", "ping",
-                            "simulate", "mqtt"],
+                            "simulate", "mqtt", "labsim"],
                    help="capture backend (default: auto-detect)")
     p.add_argument("--mqtt-host", default="127.0.0.1",
                    help="MQTT broker host for --backend mqtt")
@@ -52,6 +53,9 @@ def main(argv=None) -> int:
     p.add_argument("--mqtt-user", default=None)
     p.add_argument("--mqtt-password", default=None,
                    help="broker password (or set RAVENSCOPE_MQTT_PASSWORD)")
+    p.add_argument("--lab", default=None, metavar="LAB.json",
+                   help="lab model (room, hub, nodes, zones): enables the "
+                        "zone map at /map and the labsim backend")
     p.add_argument("--simulate", action="store_true",
                    help="run the built-in physics simulator (no radio needed)")
     p.add_argument("--iface", default=None, help="WiFi interface name override")
@@ -75,6 +79,14 @@ def main(argv=None) -> int:
     kind = "simulate" if args.simulate else args.backend
 
     print(_BANNER)
+    lab = mapper = None
+    if args.lab:
+        try:
+            lab = LabModel.load(args.lab)
+        except (OSError, ValueError, KeyError) as e:
+            print(f"  ✗ cannot load lab model {args.lab}: {e}", file=sys.stderr)
+            return 2
+        mapper = ZoneMapper(lab)
     try:
         backend = select_backend(
             kind=kind, iface=args.iface, allow_sudo=args.allow_sudo,
@@ -82,7 +94,8 @@ def main(argv=None) -> int:
             mqtt=dict(host=args.mqtt_host, port=args.mqtt_port,
                       topic=args.mqtt_topic, username=args.mqtt_user,
                       password=args.mqtt_password
-                      or os.environ.get("RAVENSCOPE_MQTT_PASSWORD")))
+                      or os.environ.get("RAVENSCOPE_MQTT_PASSWORD")),
+            lab=lab)
     except RuntimeError as e:
         print(f"  ✗ {e}", file=sys.stderr)
         return 2
@@ -93,21 +106,26 @@ def main(argv=None) -> int:
     print(f"  sample interval : {args.interval:.2f}s   calibration: {args.calibrate:.0f}s")
     if backend.quantity == "proxy":
         print("  note            : using ping-jitter proxy (no RSSI tool found)")
+    if lab:
+        print(f"  lab model       : {lab.name} — {len(lab.nodes)} nodes, "
+              f"{len(lab.zones)} zones")
     print()
 
     store = None if args.no_store else Store(args.db)
     engine = SensingEngine(
         backend=backend, store=store, interval=args.interval,
         calibrate_seconds=args.calibrate, state_cfg=StateConfig(),
-        ruview_note=rv.note, ruview_installed=rv.installed)
+        ruview_note=rv.note, ruview_installed=rv.installed, mapper=mapper)
     engine.start()
 
     if args.headless:
         return _headless_loop(engine)
 
-    httpd = make_server(engine, store, host=args.host, port=args.port)
+    httpd = make_server(engine, store, host=args.host, port=args.port, lab=lab)
     url = f"http://{args.host}:{args.port}/"
     print(f"  ▶ dashboard live at  {url}")
+    if lab:
+        print(f"  ▶ zone map at        {url}map")
     print("    (Ctrl-C to stop)\n")
     if not args.no_browser:
         threading.Timer(0.8, lambda: _open(url)).start()
