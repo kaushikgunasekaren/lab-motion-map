@@ -17,6 +17,7 @@ from typing import Callable, Dict, List, Optional
 
 from .capture import CaptureBackend
 from .dsp import AnomalyZScore, LinkProcessor, LinkStats
+from .lab import LabModel, top_zone, zone_energies
 from .fusion import dominant_sector, fuse_energy, sector_energies
 from .state import RoomState, StateConfig
 from .store import Store
@@ -41,6 +42,9 @@ class Snapshot:
     sector: str = ""
     sector_conf: float = 0.0
     sectors: List[float] = field(default_factory=list)
+    zones: Dict[str, float] = field(default_factory=dict)
+    top_zone: str = ""
+    top_zone_conf: float = 0.0
     links: List[dict] = field(default_factory=list)
     thresholds: dict = field(default_factory=dict)
     ruview_note: str = ""
@@ -54,13 +58,15 @@ class SensingEngine:
     def __init__(self, backend: CaptureBackend, store: Optional[Store] = None,
                  interval: float = 0.4, calibrate_seconds: float = 30.0,
                  state_cfg: Optional[StateConfig] = None,
-                 ruview_note: str = "", ruview_installed: bool = False):
+                 ruview_note: str = "", ruview_installed: bool = False,
+                 lab: Optional[LabModel] = None):
         self.backend = backend
         self.store = store
         self.interval = interval
         self.calibrate_seconds = calibrate_seconds
         self.procs: Dict[str, LinkProcessor] = {}
         self.order: List[str] = []
+        self.lab: Optional[LabModel] = lab
         self.room = RoomState(state_cfg)
         self.anomaly = AnomalyZScore()
         self.snapshot = Snapshot(backend=backend.name,
@@ -135,6 +141,10 @@ class SensingEngine:
         fused, n_reliable = fuse_energy(link_stats)
         sec_e = sector_energies(link_stats, self.order, sectors=3)
         sec_idx, sec_conf = dominant_sector(sec_e)
+        zones, tz, tz_conf = {}, "", 0.0
+        if self.lab is not None and not calibrating:
+            zones = zone_energies({b: st.energy for b, st in link_stats.items()}, self.lab)
+            tz, tz_conf = top_zone(zones)
 
         z, is_anom = self.anomaly.push(fused)
         state, transition = self.room.update(fused, now=sample.ts)
@@ -175,6 +185,7 @@ class SensingEngine:
             sector=_SECTOR_NAMES[sec_idx] if sec_idx >= 0 else "",
             sector_conf=round(sec_conf, 2),
             sectors=[round(x, 3) for x in sec_e],
+            zones=zones, top_zone=tz, top_zone_conf=tz_conf,
             links=links_view,
             thresholds={"still": self.room.cfg.still_enter,
                         "motion": self.room.cfg.motion_enter,

@@ -175,3 +175,14 @@ For precision about what this repository contains: RavenScope's DSP pipeline, st
 ## License
 
 MIT — see [LICENSE](LICENSE).
+
+## Zone mapping (passive plan)
+
+Describe the room once in a lab file (see `examples/lab.json`: room size, node
+positions, zone grid, optional blocked/noisy zones), then run:
+
+    raven-scope --backend mqtt --mqtt-host <broker> --lab examples/lab.json
+
+Each link votes for zones near the line between its two radios; the snapshot
+gains `zones`, `top_zone` and `top_zone_conf`. This is a coarse zone-level cue
+(never identity), and it is only as good as the node positions you enter.

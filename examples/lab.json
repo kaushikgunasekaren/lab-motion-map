@@ -1,0 +1,13 @@
+{
+  "name": "8x6 m test area",
+  "room": {"width": 8, "height": 6},
+  "nodes": {
+    "hub": [4, 3],
+    "w1": [0, 0], "w2": [8, 0], "w3": [0, 6], "w4": [8, 6],
+    "w5": [4, 0], "w6": [4, 6], "w7": [0, 3], "w8": [8, 3]
+  },
+  "zones": {"size": 2.0, "blocked": []},
+  "doors": [[0, 5]],
+  "noisy_zones": {},
+  "fresnel_width": 1.0
+}

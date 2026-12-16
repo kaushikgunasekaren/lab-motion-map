@@ -49,6 +49,8 @@ def main(argv=None) -> int:
     p.add_argument("--mqtt-topic", default="lab/csi/+/features",
                    help="topic pattern the ESP32 nodes publish to; '+' marks "
                         "the node name (default lab/csi/+/features)")
+    p.add_argument("--lab", default=None, metavar="FILE",
+                   help="stored lab model (JSON/YAML) to map link energy to zones; see examples/lab.json")
     p.add_argument("--mqtt-user", default=None)
     p.add_argument("--mqtt-password", default=None,
                    help="broker password (or set RAVENSCOPE_MQTT_PASSWORD)")
@@ -96,10 +98,14 @@ def main(argv=None) -> int:
     print()
 
     store = None if args.no_store else Store(args.db)
+    lab = None
+    if args.lab:
+        from .lab import load_lab
+        lab = load_lab(args.lab)
     engine = SensingEngine(
         backend=backend, store=store, interval=args.interval,
         calibrate_seconds=args.calibrate, state_cfg=StateConfig(),
-        ruview_note=rv.note, ruview_installed=rv.installed)
+        ruview_note=rv.note, ruview_installed=rv.installed, lab=lab)
     engine.start()
 
     if args.headless:
