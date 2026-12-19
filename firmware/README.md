@@ -76,7 +76,7 @@ sampling interval (0.4 s by default).
 
 ## Notes
 
-- A node that stops publishing keeps reporting its last value for 12 seconds so its motion
+- A node that stops publishing keeps reporting its last value for 6 seconds so its motion
   energy settles to zero, then is dropped.
 - Readings are timestamped on arrival, because ESP32 clocks are not synchronised.
 - RSSI has 1 dB resolution; CSI gives 52 subcarrier amplitudes per frame. CSI messages are

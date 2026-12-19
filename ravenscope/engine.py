@@ -79,11 +79,14 @@ class SensingEngine:
                  interval: float = 0.4, calibrate_seconds: float = 30.0,
                  state_cfg: Optional[StateConfig] = None,
                  ruview_note: str = "", ruview_installed: bool = False,
-                 mapper=None, activity=None, csi=None):
+                 mapper=None, activity=None, csi=None, min_floor: float = 0.3):
         self.backend = backend
         self.mapper = mapper          # labmodel.ZoneMapper, optional
         self.activity = activity      # activity.ActivityClassifier, optional
         self.csi = csi                # csi.CsiProcessor, optional
+        # lowest RSSI noise floor believed; fixed nodes with integer-dB RSSI
+        # flicker by 1 dB in an empty room, so the cli passes 0.6 for mqtt
+        self.min_floor = min_floor
         self.store = store
         self.interval = interval
         self.calibrate_seconds = calibrate_seconds
@@ -192,7 +195,8 @@ class SensingEngine:
         for bssid, rssi in sample.links.items():
             if bssid not in self.procs:
                 self.procs[bssid] = LinkProcessor(
-                    bssid, ssid=sample.ssids.get(bssid, ""))
+                    bssid, ssid=sample.ssids.get(bssid, ""),
+                    min_floor=self.min_floor)
                 self.order.append(bssid)
             self.procs[bssid].push(rssi, calibrating)
 

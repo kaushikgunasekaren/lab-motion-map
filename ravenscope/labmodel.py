@@ -13,6 +13,12 @@ It is a small JSON file (stdlib only, no YAML dependency):
       "walls": [{"x0": 6.0, "y0": 0.0, "x1": 6.0, "y1": 7.0}]   # optional
     }
 
+The format of ravenscope/lab.py (examples/lab.json) is read too: points as
+[x, y], the router as a node named "hub", zones as a grid spec
+{"size": 2, "blocked": [...]} or a list of {"id", "center", "size"}, plus
+"doors", "noisy_zones" (zone -> discount 0..1 for fans, robots...) and
+"fresnel_width" (used as the mapper's link width). YAML needs PyYAML.
+
 Walls are optional line segments. A link whose straight line crosses one is
 a through-wall link: the CSI page labels detections on it as through-wall.
 
@@ -58,6 +64,9 @@ class LabModel:
     zones: List[Zone] = field(default_factory=list)
     walls: List[Tuple[Tuple[float, float], Tuple[float, float]]] = field(default_factory=list)
     floorplan: Optional[dict] = None      # from tools/usd_to_lab.py: {"cell": m, "rows": [...]}
+    doors: List[Tuple[float, float]] = field(default_factory=list)
+    noisy_zones: Dict[str, float] = field(default_factory=dict)   # zone -> discount 0..1
+    fresnel_width: Optional[float] = None                         # mapper link width (m)
 
     @classmethod
     def from_dict(cls, d: dict) -> "LabModel":
@@ -68,20 +77,50 @@ class LabModel:
             raise ValueError("room width and height must be positive")
 
         def point(p, what):
-            x, y = float(p["x"]), float(p["y"])
-            if not (0 <= x <= width and 0 <= y <= height):
+            if isinstance(p, dict):
+                x, y = float(p["x"]), float(p["y"])
+            else:                                     # [x, y] (ravenscope/lab.py format)
+                x, y = float(p[0]), float(p[1])
+            if not (-0.01 <= x <= width + 0.01 and -0.01 <= y <= height + 0.01):
                 raise ValueError(f"{what} at ({x}, {y}) is outside the room")
-            return (x, y)
+            return (min(max(x, 0.0), width), min(max(y, 0.0), height))
 
-        hub = point(d["hub"], "hub")
-        nodes = {str(k): point(v, f"node {k}") for k, v in (d.get("nodes") or {}).items()}
+        raw_nodes = dict(d.get("nodes") or {})
+        if "hub" in d:
+            hub = point(d["hub"], "hub")
+            raw_nodes.pop("hub", None)
+        elif "hub" in raw_nodes:
+            hub = point(raw_nodes.pop("hub"), "hub")
+        else:
+            raise ValueError("lab model needs a hub (router) position")
+        nodes = {str(k): point(v, f"node {k}") for k, v in raw_nodes.items()}
         if not nodes:
             raise ValueError("lab model needs at least one node")
         zones = []
-        for z in d.get("zones") or []:
-            x0, x1 = sorted((float(z["x0"]), float(z["x1"])))
-            y0, y1 = sorted((float(z["y0"]), float(z["y1"])))
-            zones.append(Zone(str(z["name"]), x0, y0, x1, y1))
+        zspec = d.get("zones") or []
+        if isinstance(zspec, dict):                   # grid: {"size": 2, "blocked": [...]}
+            size = float(zspec.get("size", 2.0))
+            blocked = set(zspec.get("blocked") or [])
+            rows, cols = max(1, math.ceil(height / size)), max(1, math.ceil(width / size))
+            for r in range(rows):
+                for c in range(cols):
+                    zid = f"{chr(ord('A') + r)}{c + 1}"
+                    if zid not in blocked:
+                        zones.append(Zone(zid, c * size, r * size,
+                                          min(width, (c + 1) * size), min(height, (r + 1) * size)))
+        else:
+            for z in zspec:
+                if "center" in z:                     # {"id", "center": [x, y], "size"}
+                    if not z.get("walkable", True):
+                        continue
+                    cx, cy = float(z["center"][0]), float(z["center"][1])
+                    h = float(z.get("size", 2.0)) / 2
+                    zones.append(Zone(str(z.get("id", z.get("name"))), max(0.0, cx - h),
+                                      max(0.0, cy - h), min(width, cx + h), min(height, cy + h)))
+                    continue
+                x0, x1 = sorted((float(z["x0"]), float(z["x1"])))
+                y0, y1 = sorted((float(z["y0"]), float(z["y1"])))
+                zones.append(Zone(str(z["name"]), x0, y0, x1, y1))
         walls = []
         for w in d.get("walls") or []:
             a = (float(w["x0"]), float(w["y0"]))
@@ -96,12 +135,26 @@ class LabModel:
                     and all(isinstance(r, str) for r in fp["rows"])):
                 raise ValueError("floorplan needs a positive 'cell' and a list of row strings")
             fp = {"cell": float(fp["cell"]), "rows": fp["rows"]}
-        return cls(str(d.get("name", "Lab")), width, height, hub, nodes, zones, walls, fp)
+        doors = [point(p, "door") for p in d.get("doors") or []]
+        noisy = {str(k): max(0.0, min(1.0, float(v))) for k, v in (d.get("noisy_zones") or {}).items()}
+        fw = d.get("fresnel_width")
+        fw = float(fw) if fw is not None else None
+        if fw is not None and fw <= 0:
+            raise ValueError("fresnel_width must be positive")
+        return cls(str(d.get("name", "Lab")), width, height, hub, nodes, zones, walls, fp,
+                   doors, noisy, fw)
 
     @classmethod
     def load(cls, path: str) -> "LabModel":
         with open(path, "r", encoding="utf-8") as f:
-            return cls.from_dict(json.load(f))
+            text = f.read()
+        if path.lower().endswith((".yaml", ".yml")):
+            try:
+                import yaml  # type: ignore
+            except ImportError as e:
+                raise ValueError("YAML lab files need PyYAML (pip install pyyaml), or use .json") from e
+            return cls.from_dict(yaml.safe_load(text))
+        return cls.from_dict(json.loads(text))
 
     def to_dict(self) -> dict:
         return {
@@ -114,6 +167,9 @@ class LabModel:
             "walls": [{"x0": a[0], "y0": a[1], "x1": b[0], "y1": b[1]}
                       for a, b in self.walls],
             **({"floorplan": self.floorplan} if self.floorplan else {}),
+            **({"doors": [{"x": x, "y": y} for x, y in self.doors]} if self.doors else {}),
+            **({"noisy_zones": self.noisy_zones} if self.noisy_zones else {}),
+            **({"fresnel_width": self.fresnel_width} if self.fresnel_width else {}),
         }
 
     def link_ends(self, link: str) -> Optional[Tuple[Tuple[float, float], Tuple[float, float]]]:
@@ -156,7 +212,7 @@ def excess_path(px: float, py: float, a: Tuple[float, float], b: Tuple[float, fl
 class ZoneMapper:
     """Turns per-link motion energy into a floor heat map and zone scores."""
 
-    def __init__(self, model: LabModel, cell: float = 0.25, width: float = 0.6,
+    def __init__(self, model: LabModel, cell: float = 0.25, width: Optional[float] = None,
                  min_score: float = 0.15):
         """
         cell      : grid cell size in metres.
@@ -166,7 +222,7 @@ class ZoneMapper:
         """
         self.model = model
         self.cell = cell
-        self.width = width
+        self.width = width if width is not None else (model.fresnel_width or 0.6)
         self.min_score = min_score
         self.nx = max(1, int(math.ceil(model.width / cell)))
         self.ny = max(1, int(math.ceil(model.height / cell)))
@@ -223,7 +279,9 @@ class ZoneMapper:
         return [num[k] / max(den[k], 1.0) if den[k] > 0 else 0.0 for k in range(n)]
 
     def zone_scores(self, heat: List[float]) -> List[float]:
-        return [sum(heat[k] for k in idx) / len(idx) for idx in self._zone_cells]
+        noisy = self.model.noisy_zones
+        return [sum(heat[k] for k in idx) / len(idx) * (1.0 - noisy.get(z.name, 0.0))
+                for z, idx in zip(self.model.zones, self._zone_cells)]
 
     def locate(self, energies: Dict[str, float]) -> dict:
         """Heat map, zone scores and the hottest zone for one tick."""

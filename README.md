@@ -19,7 +19,10 @@ This repo starts from RavenScope and adds:
   A board placed outside the fitted walls (in a corridor, say) gets through-wall links. Add partitions the scan missed with `--wall X0,Y0,X1,Y1`. On `lab_env.usda` it finds a 17.4 m x 26.6 m room rotated 5.25° and 12 furniture zones.
 - **Unit tests** (`tests/`): `python -m unittest discover tests`.
 
-Planned, not built yet: a tracker (smoothing the zone over time), `lab/map/#` publishing, an MCP server, and a way to draw the lab model in the browser instead of editing JSON.
+- **MCP server** (`ravenscope/mcp_server.py`): read-only tools so Claude or any MCP client can ask what the lab is doing; see [MCP server](#mcp-server-ask-claude-about-the-lab).
+- **Fewer false alarms on fixed nodes**: the RSSI noise floor skips the first window, uses the 95th percentile with a 15 % margin, and never goes below 0.6 dB for MQTT nodes (integer-dB RSSI flickers by 1 dB in an empty room).
+
+Planned, not built yet: a tracker (smoothing the zone over time), `lab/map/#` publishing, and a way to draw the lab model in the browser instead of editing JSON.
 
 **Honest limits.** Passive sensing shows where motion is, not who it is. Expect one trackable walker at about 1.5 m error and blurring of several people. With RSSI alone a still person is mostly missed; with CSI nodes a still person near a link shows up as a profile change, and their breathing once they have kept still for about 20 s. It senses people who have not opted in, so tell everyone who works in the lab that it is running.
 
@@ -215,3 +218,20 @@ For precision about what this repository contains: RavenScope's DSP pipeline, st
 ## License
 
 MIT — see [LICENSE](LICENSE).
+
+## Zone mapping (passive plan)
+
+Describe the room once in a lab file, then run:
+
+    raven-scope --backend mqtt --mqtt-host <broker> --lab examples/lab.json
+
+Two file styles are accepted. `lab.example.json` / `lab.desk.json` / the output of `tools/usd_to_lab.py` use named rectangular zones, a `hub` and optional `walls` and `floorplan`. `examples/lab.json` uses the compact style: nodes as `[x, y]` with the router as a node named `hub`, a zone grid (`{"size": 2, "blocked": [...]}`, named A1, A2, …), plus `doors`, `noisy_zones` (zone → discount 0..1 for fans or robots that move on their own) and `fresnel_width` (how wide a band around each link counts, in metres of excess path). YAML works too with PyYAML.
+
+Each link votes for the floor near the line between its two radios; the snapshot gains `zone`, `zone_conf` and `zones`, and `/map` draws the heat. This is a coarse zone-level cue (never identity), and it is only as good as the node positions you enter. (`ravenscope/lab.py` keeps the original compact zone-voting API, `zone_energies()` / `top_zone()`, for scripts.)
+
+## MCP server (ask Claude about the lab)
+
+    pip install -e ".[mcp]"
+    raven-scope-mcp --url http://127.0.0.1:8731      # stdio transport
+
+Read-only tools: `get_room_state`, `get_zone_activity`, `get_node_health`, `get_vitals` (CSI nodes: still-person presence, breathing rate, through-wall motion, trained posture class) and `get_recent_events`. Add it to an MCP client as a stdio server running that command. It reports where motion is and whether the room looks occupied; it does not identify or count people.

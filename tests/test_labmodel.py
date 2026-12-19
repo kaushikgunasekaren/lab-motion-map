@@ -113,3 +113,28 @@ def _read_at(sim, t):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LabPyFormat(unittest.TestCase):
+    """The labmodel loader also reads ravenscope/lab.py's format (examples/lab.json)."""
+
+    def test_example_and_options(self):
+        import json as _json
+        import os as _os
+        from ravenscope.labmodel import LabModel, ZoneMapper
+        path = _os.path.join(_os.path.dirname(_os.path.dirname(__file__)), "examples", "lab.json")
+        m = LabModel.load(path)
+        self.assertEqual(m.hub, (4.0, 3.0))
+        self.assertEqual((len(m.nodes), len(m.zones)), (8, 12))
+        self.assertEqual(m.doors, [(0.0, 5.0)])
+        zm = ZoneMapper(m)
+        self.assertEqual(zm.width, 1.0)                       # from fresnel_width
+        self.assertEqual(zm.locate({"w7>hub": 1.0})["zone"], "B1")
+        d = _json.load(open(path))
+        d["zones"] = {"size": 2.0, "blocked": ["B2"]}
+        d["noisy_zones"] = {"B1": 1.0}
+        m2 = LabModel.from_dict(d)
+        self.assertNotIn("B2", [z.name for z in m2.zones])
+        scores = {z["name"]: z["score"] for z in ZoneMapper(m2).locate({"w7>hub": 1.0})["zones"]}
+        self.assertEqual(scores["B1"], 0.0)                   # discounted as noisy
+        self.assertEqual(LabModel.from_dict(m2.to_dict()).noisy_zones, {"B1": 1.0})

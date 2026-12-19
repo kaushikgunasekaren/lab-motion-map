@@ -15,7 +15,7 @@ Notes
 * Receive time is used, not the node's clock, because ESP32 clocks are not
   synchronised.
 * A node that goes quiet keeps reporting its last value for ``stale_s``
-  seconds, then is dropped. Holding the value lets that link's motion energy
+  seconds (6), then is dropped. Holding the value lets that link's motion energy
   settle to zero instead of freezing at whatever it was when the node died.
 * Publish at least as fast as the engine samples (default every 0.4 s), or
   readings get repeated between messages.
@@ -55,7 +55,7 @@ class MqttBackend(CaptureBackend):
     def __init__(self, host: str = "127.0.0.1", port: int = 1883,
                  topic: str = DEFAULT_TOPIC, username: Optional[str] = None,
                  password: Optional[str] = None, field: str = "rssi",
-                 stale_s: float = 12.0,
+                 stale_s: float = 6.0,
                  client_factory: Optional[Callable[[], object]] = None,
                  csi_topic: Optional[str] = DEFAULT_CSI_TOPIC,
                  csi_queue: int = 4000):

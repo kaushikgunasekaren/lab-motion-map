@@ -26,9 +26,11 @@ dependencies = []
 ruview = ["ruview>=2.0.0a1"]
 # Optional: the `mqtt` capture backend (ESP32 nodes publishing over MQTT).
 mqtt = ["paho-mqtt>=1.6"]
+mcp = ["mcp>=1.2,<2"]
 
 [project.scripts]
 raven-scope = "ravenscope.cli:main"
+raven-scope-mcp = "ravenscope.mcp_server:main"
 
 [project.urls]
 "Homepage" = "https://github.com/tmanish/raven-scope"

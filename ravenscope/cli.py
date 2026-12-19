@@ -59,8 +59,9 @@ def main(argv=None) -> int:
     p.add_argument("--mqtt-password", default=None,
                    help="broker password (or set RAVENSCOPE_MQTT_PASSWORD)")
     p.add_argument("--lab", default=None, metavar="LAB.json",
-                   help="lab model (room, hub, nodes, zones): enables the "
-                        "zone map at /map and the labsim backend")
+                   help="lab model (room, hub, nodes, zones; JSON or YAML, either "
+                        "lab.example.json or examples/lab.json style): enables "
+                        "the zone map at /map and the labsim backend")
     p.add_argument("--mqtt-csi-topic", default="lab/csi/+/csi",
                    help="topic pattern for CSI frames (default lab/csi/+/csi)")
     p.add_argument("--no-csi", action="store_true",
@@ -164,7 +165,8 @@ def main(argv=None) -> int:
         backend=backend, store=store, interval=args.interval,
         calibrate_seconds=args.calibrate, state_cfg=StateConfig(),
         ruview_note=rv.note, ruview_installed=rv.installed, mapper=mapper,
-        activity=activity, csi=csi)
+        activity=activity, csi=csi,
+        min_floor=0.6 if backend.name == "mqtt" else 0.3)
     engine.start()
 
     if args.headless:
