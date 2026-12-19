@@ -15,7 +15,7 @@ things below possible on a classic ESP32 (ESP-WROOM-32):
   in the lab model (``"walls"``) are flagged as through-wall detections.
 
 * **Breathing.** Chest movement modulates a few subcarriers by a fraction of
-  a percent at 0.1-0.6 Hz (6-36 breaths/min). Each subcarrier is band-passed
+  a percent at 0.15-0.6 Hz (9-36 breaths/min). Each subcarrier is band-passed
   as it arrives; once a second the six with the most in-band power are
   sign-aligned and averaged, and a Hann-windowed spectrum over the last 30 s
   gives the rate. A reading is reported only when the person is still (motion
@@ -62,6 +62,11 @@ SUBCARRIERS: List[int] = [k for k in range(-26, 27) if k != 0]
 N_SC = len(SUBCARRIERS)          # 52
 GROUPS = 13                      # posture features: 13 groups of 4 subcarriers
 _IDX_SC1 = SUBCARRIERS.index(1)
+# Subcarriers next to the centre of the channel are unreliable on the ESP32
+# (DC offset, carrier leakage): on real boards they carry a steady ~0.5 Hz
+# wobble even in an empty room, right in the breathing band. Breathing uses
+# only the others.
+BREATH_SC = [i for i, k in enumerate(SUBCARRIERS) if abs(k) > 4]
 
 
 # ---------------------------------------------------------------------------
@@ -203,7 +208,7 @@ class LinkCsi:
     breathing and posture stages need."""
 
     def __init__(self, name: str, fs: float = 10.0, window_s: float = 30.0,
-                 f_lo: float = 0.1, f_hi: float = 0.6):
+                 f_lo: float = 0.15, f_hi: float = 0.6):
         self.name = name
         self.fs = fs
         self.bin_s = 1.0 / fs
@@ -231,12 +236,17 @@ class LinkCsi:
         self.floor = 0.0
         self._cal_raw: List[float] = []
         self._cal_prof: List[List[float]] = []
+        self._cal_quiet: List[bool] = []
+        self.cal_disturbed = 0.0
+        self.noise_sc: Dict[int, float] = {}            # per-subcarrier empty-room in-band power
         self.profile: Optional[List[float]] = None     # empty-room grouped profile
         self.noise_var: Optional[float] = None          # empty-room in-band power
         self.dev = 0.0                                  # profile change vs empty room
         self.dev_floor: Optional[float] = None
         # bookkeeping
-        self.restart_thr = 0.28
+        # restart the breathing analysis only on a big movement: within a metre
+        # of a board, breathing itself moves the "motion" measure past 0.28
+        self.restart_thr = 0.75
         self._still_from = 0
         self.last_seen = 0.0
         self.rssi: Optional[float] = None
@@ -345,6 +355,9 @@ class LinkCsi:
             self._cal_raw.append(self.raw)
             self._cal_prof.append(group_profile(v))
             self.floor = max(_median(self._cal_raw), 1e-3)
+            # a bin is quiet unless it is well above the calibration so far;
+            # movement during calibration must not become the "empty room"
+            self._cal_quiet.append(len(self._cal_raw) < 10 or self.raw <= 2.0 * self.floor)
         floor = max(self.floor, 1e-3)
         excess = max(0.0, self.raw - floor)
         self.energy = 1.0 - math.exp(-excess / (1.5 * floor))
@@ -358,26 +371,48 @@ class LinkCsi:
                 hp.z1 = hp.z2 = lp.z1 = lp.z2 = 0.0
 
     def finalize_calibration(self) -> None:
-        if self._cal_raw:
-            self.floor = max(_pct(self._cal_raw, 0.75), 1e-3)
-        if self._cal_prof:
-            n = len(self._cal_prof)
-            self.profile = [sum(p[g] for p in self._cal_prof) / n for g in range(GROUPS)]
-            # how far a 3 s mean strays from the empty-room profile with nobody there
+        """Learn the empty room from the calibration bins, ignoring the ones
+        where something moved (robust statistics, so a short disturbance does
+        not inflate every threshold). `cal_disturbed` is the moving fraction."""
+        quiet = self._cal_quiet
+        self.cal_disturbed = (1.0 - sum(quiet) / len(quiet)) if quiet else 0.0
+        q_raw = [r for r, ok in zip(self._cal_raw, quiet) if ok] or self._cal_raw
+        if q_raw:
+            self.floor = max(_pct(q_raw, 0.75), 1e-3)
+        q_prof = [p for p, ok in zip(self._cal_prof, quiet) if ok] or self._cal_prof
+        if q_prof:
+            self.profile = [_median([p[g] for p in q_prof]) for g in range(GROUPS)]
+            # how far a 3 s mean strays from the empty-room profile with nobody
+            # there, over windows of consecutive quiet bins; median x 2 is robust
             w = max(1, int(3 * self.fs))
             devs = []
-            for i in range(0, n - w + 1, max(1, w // 3)):
-                chunk = self._cal_prof[i:i + w]
-                m = [sum(p[g] for p in chunk) / len(chunk) for g in range(GROUPS)]
+            prof, ok = self._cal_prof, quiet
+            for i in range(0, len(prof) - w + 1, max(1, w // 3)):
+                if not all(ok[i:i + w]):
+                    continue
+                chunk = prof[i:i + w]
+                m = [sum(p[g] for p in chunk) / w for g in range(GROUPS)]
                 devs.append(_rms_diff(m, self.profile))
-            self.dev_floor = max(_pct(devs, 0.9), 2e-3) if devs else None
-        # empty-room in-band power, over the last 15 s once the filters settled
-        n = min(len(self.fbuf[0]), int(15 * self.fs))
-        if n >= int(5 * self.fs):
-            v = sorted((sum(x * x for x in list(self.fbuf[k])[-n:]) / n for k in range(N_SC)),
-                       reverse=True)
-            self.noise_var = max(sum(v[:6]) / 6, 1e-9)
-        self._cal_raw, self._cal_prof = [], []
+            self.dev_floor = max(2.0 * _median(devs), 2e-3) if devs else None
+        # empty-room in-band power: median over 5 s windows of quiet, settled bins
+        n = len(self.fbuf[0])
+        ok = quiet[-n:] if quiet else []
+        ok = [True] * (n - len(ok)) + ok
+        w = int(5 * self.fs)
+        start = min(n, int(10 * self.fs))             # let the filters settle first
+        powers, per_sc = [], {k: [] for k in BREATH_SC}
+        for i in range(start, n - w + 1, w // 2):
+            if not all(ok[i:i + w]):
+                continue
+            pk = {k: sum(x * x for x in list(self.fbuf[k])[i:i + w]) / w for k in BREATH_SC}
+            for k, v in pk.items():
+                per_sc[k].append(v)
+            v = sorted(pk.values(), reverse=True)
+            powers.append(sum(v[:6]) / 6)
+        if powers:
+            self.noise_var = max(_median(powers), 1e-9)
+            self.noise_sc = {k: max(_median(v), 1e-9) for k, v in per_sc.items()}
+        self._cal_raw, self._cal_prof, self._cal_quiet = [], [], []
 
     def deviation(self, window_s: float = 3.0) -> float:
         """RMS change of the recent (3 s) grouped profile from the empty room."""
@@ -401,7 +436,18 @@ class LinkCsi:
             return {"status": "warming", "left": round((need - n) / self.fs, 1)}
         cols = [list(self.fbuf[k])[-n:] for k in range(N_SC)]
         var = [sum(x * x for x in cols[k]) / n for k in range(N_SC)]
-        top = sorted(range(N_SC), key=lambda k: var[k], reverse=True)[:6]
+        # Pick the subcarriers with the clearest single rhythm, not the most
+        # power: close to a board, small body movements put the most power on
+        # other subcarriers. Rank the 16 strongest by how much of their band
+        # power sits in one peak (spectrum of every 2nd bin, 0.01 Hz steps).
+        cand = sorted(BREATH_SC, key=lambda k: var[k], reverse=True)[:16]
+        share = {}
+        for k in cand:
+            fr, pw = spectrum(cols[k][::2], self.fs / 2, self.f_lo, self.f_hi, 0.01)
+            tot = sum(pw) or 1e-12
+            i = max(range(len(pw)), key=lambda j: pw[j])
+            share[k] = sum(p for f, p in zip(fr, pw) if abs(f - fr[i]) <= 0.02) / tot
+        top = sorted(cand, key=lambda k: share[k], reverse=True)[:6]
         ref = cols[top[0]]
         w = [0.0] * n
         for k in top:
@@ -415,12 +461,17 @@ class LinkCsi:
         ip = max(range(len(power)), key=lambda i: power[i])
         near = sum(p for f, p in zip(freqs, power) if abs(f - freqs[ip]) <= 0.02)
         conf = near / total
-        band = sum(var[k] for k in top) / len(top)
-        snr = band / self.noise_var if self.noise_var else None
-        # the breathing must still be there now, not only earlier in the window
+        # in-band power against each chosen subcarrier's own empty-room level
         m = min(n, int(10 * self.fs))
-        recent = sum(sum(x * x for x in cols[k][-m:]) / m for k in top) / len(top)
-        snr_now = recent / self.noise_var if self.noise_var else None
+        if self.noise_sc:
+            snr = sum(var[k] / self.noise_sc[k] for k in top) / len(top)
+            snr_now = sum(sum(x * x for x in cols[k][-m:]) / m / self.noise_sc[k]
+                          for k in top) / len(top)
+        elif self.noise_var:
+            snr = sum(var[k] for k in top) / len(top) / self.noise_var
+            snr_now = sum(sum(x * x for x in cols[k][-m:]) / m for k in top) / len(top) / self.noise_var
+        else:
+            snr = snr_now = None
         out = {"bpm": round(60.0 * freqs[ip], 1), "conf": round(conf, 2),
                "snr": round(snr, 1) if snr is not None else None}
         if snr is not None and (snr < snr_thr or snr_now < snr_thr):
@@ -652,8 +703,8 @@ class CsiProcessor:
                 best_name, best = n, b
         if calibrating:
             breathing = {"status": "calibrating"}
-        elif moving:
-            # the once-a-second estimate may predate the movement: drop it now
+        elif energy >= 0.75:
+            # a big movement: the once-a-second estimate may predate it, drop it now
             self._bpm_hist.clear()
             breathing = {"status": "moving"}
         elif best is not None:
@@ -713,4 +764,7 @@ class CsiProcessor:
             "posture": posture,
             "bins": bins,
             "calibrated": self._calibrated,
+            # share of calibration time something moved near a link: above
+            # ~25 % the empty-room baseline is unreliable, so recalibrate
+            "cal_disturbed": round(max((lc.cal_disturbed for lc in live.values()), default=0.0), 2),
         }

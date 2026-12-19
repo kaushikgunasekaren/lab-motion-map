@@ -123,6 +123,20 @@ class Presence(unittest.TestCase):
         self.assertGreater(away["empty"] / sum(away.values()), 0.9)
 
 
+class DisturbedCalibration(unittest.TestCase):
+    def test_walker_during_calibration(self):
+        """The walker enters 8 s before calibration ends (what happened in the
+        first real test). The baseline must still come from the quiet part."""
+        got, away, disturbed = [], Counter(), 0.0
+        for _, truth, o, _ in simulate(260, calib=30.0, empty_s=22, pause_s=40, breath_bpm=15, seed=3):
+            disturbed = max(disturbed, o.get("cal_disturbed", 0.0))
+            if o["breathing"].get("status") == "ok":
+                got.append(o["breathing"]["bpm"])
+        self.assertGreater(disturbed, 0.05)                       # it noticed
+        self.assertGreater(len(got), 50)
+        self.assertLess(max(abs(g - 15) for g in got), 1.0)
+
+
 class Posture(unittest.TestCase):
     def test_train_then_classify(self):
         pc = PostureClassifier(None)

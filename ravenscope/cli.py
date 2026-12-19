@@ -156,7 +156,7 @@ def main(argv=None) -> int:
         print(f"  CSI tier        : on (breathing, through-wall motion, posture at /vitals)")
         if posture.trained_labels():
             print(f"  posture model   : {posture.trained_labels()}")
-        if lab and lab.walls:
+        if lab and lab.walls and lab.hub:
             tw = [l for l in (f"{n}>hub" for n in lab.nodes) if lab.crosses_wall(l)]
             print(f"  through-wall    : {', '.join(tw) or 'no node-hub link crosses a wall'}")
 

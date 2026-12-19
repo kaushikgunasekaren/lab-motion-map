@@ -62,7 +62,7 @@ def route(line, all_peers=False):
     return (kind, node, body, data)
 
 
-def reader(port, baud, client, prefix, counts, lock, all_peers=False):
+def reader(port, baud, client, prefix, counts, lock, all_peers=False, rec=None):
     while True:
         try:
             ser = serial.Serial(port, baud, timeout=1)
@@ -76,6 +76,9 @@ def reader(port, baud, client, prefix, counts, lock, all_peers=False):
                 line = ser.readline().decode("utf-8", "replace").strip()
                 if not line:
                     continue
+                if rec is not None:
+                    with lock:
+                        rec.write(f"{time.time():.3f} {line}\n")
                 r = route(line, all_peers)
                 if r[0] == "status":
                     print(f"{port}:", r[1], flush=True)
@@ -108,6 +111,9 @@ def main(argv=None):
     p.add_argument("--mqtt-host", default="127.0.0.1")
     p.add_argument("--mqtt-port", type=int, default=1883)
     p.add_argument("--prefix", default="lab/csi")
+    p.add_argument("--record", metavar="FILE",
+                   help="also append every raw serial line, with a receive timestamp, to FILE "
+                        "(for re-analysing CSI offline)")
     p.add_argument("--all-peers", action="store_true",
                    help="also forward links to transmitters that are not nodes")
     a = p.parse_args(argv)
@@ -121,9 +127,10 @@ def main(argv=None):
     client.loop_start()
 
     counts, lock = {}, threading.Lock()
+    rec = open(a.record, "a", buffering=1, encoding="utf-8") if a.record else None
     for port in ports:
         threading.Thread(target=reader, daemon=True,
-                         args=(port, a.baud, client, a.prefix, counts, lock, a.all_peers)).start()
+                         args=(port, a.baud, client, a.prefix, counts, lock, a.all_peers, rec)).start()
     print(f"bridge: {', '.join(ports)} @ {a.baud} -> mqtt://{a.mqtt_host}:{a.mqtt_port}/"
           f"{a.prefix}/<node>/features and .../csi", flush=True)
     try:

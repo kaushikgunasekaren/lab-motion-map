@@ -17,6 +17,8 @@ This repo starts from RavenScope and adds:
       python -m ravenscope --backend mqtt --lab lab.scan.json
 
   A board placed outside the fitted walls (in a corridor, say) gets through-wall links. Add partitions the scan missed with `--wall X0,Y0,X1,Y1`. On `lab_env.usda` it finds a 17.4 m x 26.6 m room rotated 5.25° and 12 furniture zones.
+
+  **The lab's map is in the repo** as [`lab.scan.json`](lab.scan.json) (preview: [`docs/lab-scan.png`](docs/lab-scan.png)). It is *layout-only* (`--layout-only`): floor plan, walls and zones, but no router or board positions yet, so `/map` shows the room without links. Regenerate it with `--hub` / `--node` once the boards are mounted.
 - **Unit tests** (`tests/`): `python -m unittest discover tests`.
 
 - **MCP server** (`ravenscope/mcp_server.py`): read-only tools so Claude or any MCP client can ask what the lab is doing; see [MCP server](#mcp-server-ask-claude-about-the-lab).
@@ -43,12 +45,19 @@ The classic ESP32 (ESP-WROOM-32) reports Channel State Information for every fra
 | Motion | Mean over subcarriers of each subcarrier's spread over the last second, against the link's quiet level from calibration. Joins the room state and the zone map (max of RSSI and CSI per link). |
 | Through-wall | Same detector; a link whose node-to-hub line crosses a `"walls"` segment in the lab model is labelled through-wall on `/vitals` and drawn on `/map`. |
 | Still presence | RMS change of the last 3 s profile (13 groups of 4 subcarriers) from the empty-room profile, above 3× its empty-room wobble. A room the RSSI tier calls EMPTY is shown as STILL. |
-| Breathing | Each subcarrier band-passed to 0.1–0.6 Hz as it arrives; once a second the six strongest are sign-aligned and averaged, and a Hann-windowed spectrum of the still stretch (20–30 s, restarted after any movement) gives the rate. Reported only with one clear peak (≥ 30 % of band power) and in-band power ≥ 3× the empty-room level, both over the window and the last 10 s. |
+| Breathing | Each subcarrier band-passed to 0.15–0.6 Hz (9–36 breaths/min) as it arrives; once a second the six strongest (skipping subcarriers −4…+4 next to the channel centre, which wobble at ~0.5 Hz on real boards) are sign-aligned and averaged, and a Hann-windowed spectrum of the still stretch (20–30 s, restarted after any movement) gives the rate. Reported only with one clear peak (≥ 30 % of band power) and in-band power ≥ 3× the empty-room level, both over the window and the last 10 s. |
 | Posture | k-NN (k = 5) on the profile change per link, recorded on `/vitals` while the person is still; needs ≥ 8 examples of two postures; saved to `posture_model.json`. |
 
 **Calibrate with the room empty.** Presence, breathing and posture are all measured against the empty-room profile learned during calibration.
 
-**Simulator results** (`labsim`, desk layout, 2 links; real rooms will be noisier): breathing at 10, 15, 24 and 30 breaths/min read within 0.3/min once the walker had been still for ~20 s, with none reported in the empty room or after leaving; a still walker read as present about 98 % of the time; posture trained on one tour and tested on the next was right 98 % of the time. **Not yet tested on the real boards.**
+**First real-hardware test** (one ESP32-WROOM-32 at home, link to the home router, 2026-12-18):
+
+- CSI reached the host at ~49 frames/s, after two firmware fixes found in the test: a long ping timeout stalled the stream on every lost reply, and the router answered only ~2 pings/s, so the node now also sends ARP requests to it (from 11 to ~49 frames/s).
+- Walking across the link was detected every time.
+- Calibration with movement in it spoiled every threshold in the first run; calibration now ignores moving bins and reports `cal_disturbed`.
+- With the board 2–4 m away, a person sitting on the link changed the profile only ~2× the empty-room wobble (below the 3× presence threshold) and no breathing rhythm rose above the empty room. With the board **0.5–1 m in front of the chest**, presence was clear (~9×) and several subcarriers peaked at 18.0–18.6/min against a counted **18 breaths/min**. The detector then reported 13.8–19.8/min (mostly ~15) on the recording: it now picks subcarriers by rhythm clarity and only restarts on big movements, but it is not accurate yet and needs more recordings. Subcarriers −4…+4 carry a ~0.5 Hz wobble even in an empty room and are left out.
+
+**Simulator results** (`labsim`, desk layout, 2 links; real rooms will be noisier): breathing at 10, 15, 24 and 30 breaths/min read within 0.3/min once the walker had been still for ~20 s, with none reported in the empty room or after leaving; a still walker read as present about 98 % of the time; posture trained on one tour and tested on the next was right 98 % of the time. (Real-board results are above.)
 
 Try it without boards:
 

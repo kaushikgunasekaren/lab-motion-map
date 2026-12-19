@@ -6,10 +6,16 @@ and from the other nodes. RavenScope's `mqtt` backend turns each node into one l
 its normal pipeline on it; the CSI frames feed the CSI stage (through-wall motion, breathing,
 posture) shown on `/vitals`.
 
-> **Status: the CSI build compiles, not yet flashed.** It builds for ESP32 Dev Module with
-> arduino-cli (esp32 core 4.0.0, PubSubClient 2.8): 74 % of flash, 15 % of RAM. The RSSI-only
-> build ran on two CH340 ESP32 boards; the CSI additions have not run on a board yet. The
-> Python side is tested with simulated CSI frames.
+> **Status: the CSI build runs on a CH340 ESP32 board** (esp32 core 4.0.0, PubSubClient 2.8;
+> 74 % of flash, 15 % of RAM). Tested at home with one board against a home router: ~49 CSI
+> frames/s through the serial bridge. Not yet run with two boards or in the lab.
+
+**Traffic for the measurements.** The node pings the router 50 times a second and also sends it
+50 ARP requests a second. Many home routers rate-limit ping replies to a few per second; ARP
+replies are not limited and never leave the network. The ping timeout equals the ping interval,
+because esp_ping waits for each reply before sending the next. Every 5 s the node prints
+`# ping replies N, lost M`; a router that answers few pings is fine as long as the bridge shows
+~40–60 CSI frames/s.
 
 Build and flash one board per node name (serial reporting, CSI on):
 
@@ -35,6 +41,11 @@ default):
 
 Every 5 s the bridge prints frames/s per CSI link; expect roughly 40–60 for `w1>hub` and for
 the node-to-node links. If a board prints `# csi queue full`, the serial link is not keeping up.
+Add `--record raw.log` to keep every raw line with a timestamp, so sessions can be re-analysed
+offline.
+
+For breathing, put a board **within about a metre of the person's chest**: at 2–4 m the effect
+of a still person on a single link was too small in testing.
 
 ## 1. Broker
 

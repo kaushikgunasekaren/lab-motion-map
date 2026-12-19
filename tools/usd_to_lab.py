@@ -29,6 +29,7 @@ Stdlib only; reads .usda (text) files. Convert binary .usd/.usdc first with
 from __future__ import annotations
 
 import argparse
+import os
 import json
 import math
 import re
@@ -132,7 +133,7 @@ def convert(text: str, name: str = "Lab (from scan)", hub=None, nodes=None, wall
             min_zone_m2: float = 1.0, max_zones: int = 12, plan_cell: float = 0.2,
             inset: float = 1.0, grow: int = 1, max_zone_frac: float = 0.25,
             extent_margin: float = 1.5,
-            source: str = "") -> Tuple[dict, dict]:
+            source: str = "", allow_layout_only: bool = False) -> Tuple[dict, dict]:
     """Returns (lab model dict, debug info)."""
     mpu = meters_per_unit(text)
     prims = read_prims(text)
@@ -172,10 +173,11 @@ def convert(text: str, name: str = "Lab (from scan)", hub=None, nodes=None, wall
     for k, v in markers.items():
         if k != "hub":
             nodes.setdefault(k, v)
-    if hub is None or not nodes:
+    layout_only = hub is None or not nodes
+    if layout_only and not allow_layout_only:
         raise ValueError("the scan has no router or board positions: pass --hub X,Y and "
-                         "--node w1=X,Y ... (scan coordinates), or add prims named "
-                         "'hub' and 'w1', 'w2' ... to the USD")
+                         "--node w1=X,Y ... (scan coordinates), add prims named "
+                         "'hub' and 'w1', 'w2' ... to the USD, or use --layout-only")
 
     # height span per cell (scan frame)
     span: Dict[Tuple[int, int], List[float]] = defaultdict(lambda: [1e9, -1e9])
@@ -191,7 +193,7 @@ def convert(text: str, name: str = "Lab (from scan)", hub=None, nodes=None, wall
     def to_room_raw(p):
         return rot(p, ang)
     occ_r = [to_room_raw(p) for p in occ]
-    extra_pts = [to_room_raw(hub)] + [to_room_raw(v) for v in nodes.values()]
+    extra_pts = ([to_room_raw(hub)] if hub else []) + [to_room_raw(v) for v in nodes.values()]
     # extent: the room outline plus a margin (stray returns far outside are
     # dropped), grown to include any router or board placed beyond it
     oxs, oys = [p[0] for p in occ_r], [p[1] for p in occ_r]
@@ -272,7 +274,8 @@ def convert(text: str, name: str = "Lab (from scan)", hub=None, nodes=None, wall
     lab = {
         "name": name,
         "room": {"width": round(width, 2), "height": round(height, 2)},
-        "hub": dict(zip("xy", to_room(hub))),
+        "hub": dict(zip("xy", to_room(hub))) if hub else None,
+        **({"layout_only": True} if layout_only else {}),
         "nodes": {k: dict(zip("xy", to_room(v))) for k, v in sorted(nodes.items())},
         "zones": [{"name": f"Area {i + 1}", "x0": round(b[0], 2), "y0": round(b[1], 2),
                    "x1": round(b[2], 2), "y1": round(b[3], 2)} for i, (_, b) in enumerate(zones)],
@@ -325,10 +328,13 @@ def write_png(lab: dict, path: str, scale: int = 4) -> None:
             line(a, b, (47, 227, 207), 0)
     for w in lab["walls"]:
         line((w["x0"], w["y0"]), (w["x1"], w["y1"]), (255, 107, 133), 1)
-    hub = (lab["hub"]["x"], lab["hub"]["y"])
-    for n in lab["nodes"].values():
-        line((n["x"], n["y"]), hub, (244, 247, 251), 0)
-    for p, c in [(hub, (255, 255, 255))] + [((n["x"], n["y"]), (47, 227, 207)) for n in lab["nodes"].values()]:
+    hub = (lab["hub"]["x"], lab["hub"]["y"]) if lab.get("hub") else None
+    if hub:
+        for n in lab["nodes"].values():
+            line((n["x"], n["y"]), hub, (244, 247, 251), 0)
+    marks = ([(hub, (255, 255, 255))] if hub else []) + \
+        [((n["x"], n["y"]), (47, 227, 207)) for n in lab["nodes"].values()]
+    for p, c in marks:
         for d in range(-5, 6):
             for e in range(-5, 6):
                 if d * d + e * e <= 25:
@@ -358,6 +364,9 @@ def main(argv=None) -> int:
     p.add_argument("--wall", action="append", default=[], metavar="X0,Y0,X1,Y1",
                    help="extra wall segment in scan coordinates; repeatable")
     p.add_argument("--png", default=None, help="also write a preview image")
+    p.add_argument("--layout-only", action="store_true",
+                   help="write the floor plan, walls and zones without router/board positions "
+                        "(add them later); /map then shows the layout only")
     a = p.parse_args(argv)
     nodes = {}
     for spec in a.node:
@@ -371,7 +380,7 @@ def main(argv=None) -> int:
         text = fh.read()
     try:
         lab, info = convert(text, name=a.name, hub=a.hub, nodes=nodes, walls_extra=walls,
-                            source=a.usda)
+                            source=os.path.basename(a.usda), allow_layout_only=a.layout_only)
     except ValueError as e:
         print(f"usd_to_lab: {e}", file=sys.stderr)
         return 2

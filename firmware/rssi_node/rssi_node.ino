@@ -44,6 +44,9 @@
 #include <esp_mac.h>
 #include "ping/ping_sock.h"
 #include "lwip/ip_addr.h"
+#include "lwip/etharp.h"
+#include "lwip/netif.h"
+#include "lwip/tcpip.h"
 #ifndef USE_HOME_WIFI
 #define USE_HOME_WIFI 0
 #endif
@@ -82,6 +85,8 @@ char         topicStatus[48];
 char         topicCsi[48];
 uint32_t     lastPublish = 0, lastMacNote = 0;
 uint8_t      hubMac[6];
+uint8_t      hubSa[6];                // router's LAN-side source address, if different
+volatile bool hubSaKnown = false;
 esp_ping_handle_t pinger = nullptr;
 
 // per-transmitter RSSI sums, filled from the Wi-Fi task
@@ -96,6 +101,13 @@ void IRAM_ATTR onFrame(void* buf, wifi_promiscuous_pkt_type_t type) {
   if (p->rx_ctrl.sig_len < 24) return;
   const uint8_t* tx = p->payload + 10;                 // addr2 = transmitter
   int8_t rssi = p->rx_ctrl.rssi;
+  // a data frame from the router whose source (addr3) differs from its Wi-Fi
+  // address: remember it, since CSI reports the source address
+  if (type == WIFI_PKT_DATA && (p->payload[1] & 0x03) == 0x02 && memcmp(tx, hubMac, 6) == 0
+      && memcmp(p->payload + 16, hubMac, 6) != 0 && !hubSaKnown) {
+    memcpy(hubSa, p->payload + 16, 6);
+    hubSaKnown = true;
+  }
   portENTER_CRITICAL_ISR(&accMux);
   int freeSlot = -1;
   for (int i = 0; i < MAX_TX; i++) {
@@ -124,7 +136,7 @@ uint32_t csiDropped = 0;
 // Runs in the Wi-Fi task for every frame with CSI: keep it short, copy and queue.
 void onCsi(void* ctx, wifi_csi_info_t* info) {
   if (!info || !info->buf || info->len < 128) return;
-  bool hub = memcmp(info->mac, hubMac, 6) == 0;
+  bool hub = memcmp(info->mac, hubMac, 6) == 0 || (hubSaKnown && memcmp(info->mac, hubSa, 6) == 0);
   if (!hub && memcmp(info->mac, ownOui, 3) != 0) return;   // router, or another ESP32 node
   uint32_t t = info->rx_ctrl.timestamp;
   int slot = -1, freeSlot = -1;
@@ -215,16 +227,41 @@ void startSniffing() {
   esp_wifi_set_promiscuous(true);                     // stays on the connected channel
 }
 
+volatile uint32_t pingOk = 0, pingLost = 0;
+void onPingOk(esp_ping_handle_t h, void* arg) { pingOk++; }
+void onPingLost(esp_ping_handle_t h, void* arg) { pingLost++; }
+
+// ARP requests to the router: answered promptly by every router and never
+// forwarded anywhere, unlike pings, which many home routers rate-limit to a
+// few replies a second. Each reply is a frame from the router to measure.
+ip4_addr_t gwArp;
+uint32_t lastArp = 0;
+void arpOnce(void*) {
+  if (netif_default) etharp_request(netif_default, &gwArp);
+}
+void sendArp() {
+  uint32_t now = millis();
+  if (now - lastArp < PING_MS || WiFi.status() != WL_CONNECTED) return;
+  lastArp = now;
+  tcpip_callback(arpOnce, nullptr);          // lwIP calls must run in its own thread
+}
+
 void startPinging() {
   if (pinger) { esp_ping_stop(pinger); esp_ping_delete_session(pinger); pinger = nullptr; }
   IPAddress gw = WiFi.gatewayIP();
+  IP4_ADDR(&gwArp, gw[0], gw[1], gw[2], gw[3]);
   esp_ping_config_t cfg = ESP_PING_DEFAULT_CONFIG();
   IP_ADDR4(&cfg.target_addr, gw[0], gw[1], gw[2], gw[3]);
   cfg.count = ESP_PING_COUNT_INFINITE;
   cfg.interval_ms = PING_MS;
-  cfg.timeout_ms = 1000;
+  // esp_ping waits for each reply (or this timeout) before the next ping, so
+  // a long timeout stalls the stream on every lost reply. A late reply still
+  // arrives as a frame, which is all the RSSI/CSI sniffing needs.
+  cfg.timeout_ms = PING_MS;
   cfg.data_size = 16;
-  esp_ping_callbacks_t cbs = {};                      // replies are only wanted as frames
+  esp_ping_callbacks_t cbs = {};                      // replies are wanted as frames; count them
+  cbs.on_ping_success = onPingOk;
+  cbs.on_ping_timeout = onPingLost;
   if (esp_ping_new_session(&cfg, &cbs, &pinger) == ESP_OK) esp_ping_start(pinger);
 }
 
@@ -310,6 +347,7 @@ void loop() {
 #endif
 
   sendCsi();
+  sendArp();
   uint32_t now = millis();
   if (now - lastPublish >= PUBLISH_MS) {
     lastPublish = now;
@@ -320,6 +358,8 @@ void loop() {
     uint8_t m[6];
     WiFi.macAddress(m);
     Serial.printf("# mac %s m:%02x%02x%02x\n", NODE_ID, m[3], m[4], m[5]);
+    Serial.printf("# ping replies %lu, lost %lu (last 5 s)\n", (unsigned long)pingOk, (unsigned long)pingLost);
+    pingOk = pingLost = 0;
 #if REPORT_CSI
     if (csiDropped) { Serial.printf("# csi queue full, dropped %lu frames\n", (unsigned long)csiDropped); csiDropped = 0; }
 #endif

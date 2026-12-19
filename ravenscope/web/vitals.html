@@ -98,7 +98,7 @@ on your own room (standing, sitting, lying…); it is not a body skeleton, which
     <div class="sub" id="bsub">&nbsp;</div>
     <span class="tag" id="btag" style="display:none"></span>
     <canvas id="wave"></canvas>
-    <div class="note">Band-passed 0.1–0.6 Hz (6–36 breaths/min), the six strongest subcarriers combined, rate from the spectrum of
+    <div class="note">Band-passed 0.15–0.6 Hz (9–36 breaths/min), the six strongest subcarriers (not the unreliable ones next to the channel centre) combined, rate from the spectrum of
     the still stretch (up to 30 s). Shown only with one clear peak, well above the empty-room level. Heart rate is not attempted.</div>
   </div>
 
@@ -191,6 +191,8 @@ function render(){
   if(!cs.live){ban.classList.add('on');ban.innerHTML=d.backend==='mqtt'||d.backend==='labsim'
      ?'No CSI frames are arriving. Flash the nodes with the CSI build of <code>firmware/rssi_node</code> and run the serial bridge at 921600 baud (see firmware/README.md). The RSSI pages keep working meanwhile.'
      :`The ${esc(d.backend||'current')} backend has no CSI. Use <code>--backend mqtt</code> with CSI nodes, or <code>--backend labsim --lab lab.desk.json</code> to try this page.`}
+  else if(!d.calibrating&&cs.cal_disturbed>0.25){ban.classList.add('on');
+    ban.textContent=`Something moved near a link for ${Math.round(cs.cal_disturbed*100)} % of the calibration, so the empty-room baseline may be off (presence and breathing can be missed). Leave the area and press Recalibrate.`}
   else ban.classList.remove('on');
 
   const pres=cs.presence||'–';

@@ -98,6 +98,24 @@ class UsdToLab(unittest.TestCase):
         self.assertEqual(len(m.walls), 5)
         self.assertTrue(m.crosses_wall("w1>hub"))      # crosses the extra partition
 
+    def test_layout_only(self):
+        from ravenscope.capture.labsim import LabSimBackend
+        from ravenscope.labmodel import ZoneMapper
+        lab, _ = usd_to_lab.convert(scan_usda(markers=False), allow_layout_only=True)
+        self.assertTrue(lab["layout_only"])
+        self.assertIsNone(lab["hub"])
+        m = LabModel.from_dict(lab)
+        self.assertEqual((m.hub, m.nodes), (None, {}))
+        self.assertEqual(len(m.walls), 4)
+        self.assertFalse(m.crosses_wall("w1>hub"))
+        self.assertEqual(ZoneMapper(m).locate({"w1>hub": 1.0})["zone"], "")
+        self.assertTrue(m.to_dict()["layout_only"])
+        with self.assertRaises(RuntimeError):
+            LabSimBackend(m)
+        bare = {"room": {"width": 5, "height": 5}, "nodes": {}}
+        with self.assertRaises(ValueError):
+            LabModel.from_dict(bare)                      # not layout-only: needs boards
+
     def test_cli_writes_loadable_model(self):
         with tempfile.TemporaryDirectory() as d:
             src = os.path.join(d, "scan.usda")

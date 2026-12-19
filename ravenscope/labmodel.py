@@ -59,7 +59,7 @@ class LabModel:
     name: str
     width: float
     height: float
-    hub: Tuple[float, float]
+    hub: Optional[Tuple[float, float]]     # None in a layout-only file
     nodes: Dict[str, Tuple[float, float]]
     zones: List[Zone] = field(default_factory=list)
     walls: List[Tuple[Tuple[float, float], Tuple[float, float]]] = field(default_factory=list)
@@ -86,16 +86,20 @@ class LabModel:
             return (min(max(x, 0.0), width), min(max(y, 0.0), height))
 
         raw_nodes = dict(d.get("nodes") or {})
-        if "hub" in d:
+        layout_only = bool(d.get("layout_only"))
+        if d.get("hub") is not None:
             hub = point(d["hub"], "hub")
             raw_nodes.pop("hub", None)
         elif "hub" in raw_nodes:
             hub = point(raw_nodes.pop("hub"), "hub")
+        elif layout_only:
+            hub = None                                # router not placed yet
         else:
             raise ValueError("lab model needs a hub (router) position")
         nodes = {str(k): point(v, f"node {k}") for k, v in raw_nodes.items()}
-        if not nodes:
-            raise ValueError("lab model needs at least one node")
+        if not nodes and not layout_only:
+            raise ValueError("lab model needs at least one node "
+                             "(or \"layout_only\": true for a floor plan without boards)")
         zones = []
         zspec = d.get("zones") or []
         if isinstance(zspec, dict):                   # grid: {"size": 2, "blocked": [...]}
@@ -160,7 +164,7 @@ class LabModel:
         return {
             "name": self.name,
             "room": {"width": self.width, "height": self.height},
-            "hub": {"x": self.hub[0], "y": self.hub[1]},
+            "hub": {"x": self.hub[0], "y": self.hub[1]} if self.hub else None,
             "nodes": {k: {"x": x, "y": y} for k, (x, y) in self.nodes.items()},
             "zones": [{"name": z.name, "x0": z.x0, "y0": z.y0,
                        "x1": z.x1, "y1": z.y1} for z in self.zones],
@@ -170,6 +174,7 @@ class LabModel:
             **({"doors": [{"x": x, "y": y} for x, y in self.doors]} if self.doors else {}),
             **({"noisy_zones": self.noisy_zones} if self.noisy_zones else {}),
             **({"fresnel_width": self.fresnel_width} if self.fresnel_width else {}),
+            **({"layout_only": True} if self.hub is None or not self.nodes else {}),
         }
 
     def link_ends(self, link: str) -> Optional[Tuple[Tuple[float, float], Tuple[float, float]]]:

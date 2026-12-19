@@ -45,6 +45,9 @@ class LabSimBackend(CaptureBackend):
         speed   : walking speed in m/s.
         pause_s : time spent standing in each zone.
         """
+        if model.hub is None or not model.nodes:
+            raise RuntimeError("labsim needs a router and at least one board in the lab model "
+                               "(this one is layout-only)")
         self.model = model
         self.rng = random.Random(seed)
         self.speed = speed

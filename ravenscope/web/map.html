@@ -163,7 +163,7 @@ function draw(){
   // links
   const energy={}; (st&&st.links||[]).forEach(l=>energy[l.bssid]=l);
   const hub=lab.hub;
-  Object.entries(lab.nodes).forEach(([id,p])=>{
+  if(hub) Object.entries(lab.nodes).forEach(([id,p])=>{
     const l=energy[id+'>hub'], e=l?Math.min(1,l.energy):0;
     ctx.strokeStyle=l?`rgba(47,227,207,${(.18+.82*e).toFixed(3)})`:'rgba(255,255,255,.12)';
     ctx.lineWidth=1+4*e; ctx.setLineDash(l?[]:[3,5]);
@@ -181,9 +181,14 @@ function draw(){
     const tx=X(p.x)+(p.x>lab.room.width/2?-26:10), ty=Y(p.y)+(p.y>lab.room.height/2?-9:16);
     ctx.fillText(id,tx,ty);
   });
-  ctx.fillStyle=css('--indigo');
-  ctx.beginPath(); ctx.arc(X(hub.x),Y(hub.y),8,0,7); ctx.fill();
-  ctx.fillStyle=css('--text'); ctx.fillText('hub',X(hub.x)+11,Y(hub.y)+4);
+  if(hub){
+    ctx.fillStyle=css('--indigo');
+    ctx.beginPath(); ctx.arc(X(hub.x),Y(hub.y),8,0,7); ctx.fill();
+    ctx.fillStyle=css('--text'); ctx.fillText('hub',X(hub.x)+11,Y(hub.y)+4);
+  } else {
+    ctx.fillStyle=css('--amber'); ctx.font=`600 13px ${css('--ui')}`;
+    ctx.fillText('Layout only: add the router and board positions to show links',X(0)+10,Y(0)+22);
+  }
 
   // strongest cell
   if(st && st.peak && st.zone){
