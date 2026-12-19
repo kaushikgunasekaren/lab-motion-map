@@ -31,6 +31,9 @@ mcp = ["mcp>=1.2,<2"]
 [project.scripts]
 raven-scope = "ravenscope.cli:main"
 raven-scope-mcp = "ravenscope.mcp_server:main"
+# ROS 2 bridge: needs rclpy from a ROS 2 install (source /opt/ros/<distro>/setup.bash),
+# not from pip; ros/run_bridge.sh sets that up
+raven-scope-ros = "ravenscope.ros_bridge:main"
 
 [project.urls]
 "Homepage" = "https://github.com/tmanish/raven-scope"

@@ -67,6 +67,7 @@ class LabModel:
     doors: List[Tuple[float, float]] = field(default_factory=list)
     noisy_zones: Dict[str, float] = field(default_factory=dict)   # zone -> discount 0..1
     fresnel_width: Optional[float] = None                         # mapper link width (m)
+    frame: Optional[dict] = None          # tools/usd_to_lab.py: how room coords relate to the scan's
 
     @classmethod
     def from_dict(cls, d: dict) -> "LabModel":
@@ -145,8 +146,16 @@ class LabModel:
         fw = float(fw) if fw is not None else None
         if fw is not None and fw <= 0:
             raise ValueError("fresnel_width must be positive")
+        frame = d.get("frame")
+        if frame is not None:
+            if not (isinstance(frame, dict) and isinstance(frame.get("offset"), list)
+                    and len(frame["offset"]) == 2):
+                raise ValueError("frame needs 'rotation_deg' and a two-value 'offset'")
+            frame = {"source": str(frame.get("source", "")),
+                     "rotation_deg": float(frame.get("rotation_deg", 0.0)),
+                     "offset": [float(frame["offset"][0]), float(frame["offset"][1])]}
         return cls(str(d.get("name", "Lab")), width, height, hub, nodes, zones, walls, fp,
-                   doors, noisy, fw)
+                   doors, noisy, fw, frame)
 
     @classmethod
     def load(cls, path: str) -> "LabModel":
@@ -175,6 +184,7 @@ class LabModel:
             **({"noisy_zones": self.noisy_zones} if self.noisy_zones else {}),
             **({"fresnel_width": self.fresnel_width} if self.fresnel_width else {}),
             **({"layout_only": True} if self.hub is None or not self.nodes else {}),
+            **({"frame": self.frame} if self.frame else {}),
         }
 
     def link_ends(self, link: str) -> Optional[Tuple[Tuple[float, float], Tuple[float, float]]]:

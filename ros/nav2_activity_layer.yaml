@@ -1,0 +1,49 @@
+# Add RavenScope's activity grid to Nav2 as one more costmap layer.
+#
+# Merge into your Nav2 params file (e.g. nav2_params.yaml) for the global
+# and/or local costmap, and append "activity_layer" to that costmap's plugins,
+# after your map's "static_layer":
+#
+#   plugins: ["static_layer", "obstacle_layer", "activity_layer", "inflation_layer"]
+#
+# The bridge publishes the grid in the map frame: once in full on
+# /lab_motion/activity_grid (latched), then as updates on
+# /lab_motion/activity_grid_updates (~1 Hz). Cost is 0 where nothing moves,
+# rising to --cost-max (default 100 = lethal) where the motion heat is high,
+# and fades over a few seconds after the motion stops.
+#
+# Two settings are costmap-wide in Nav2 (lyrical), not per layer, and both are
+# needed (tested with nav2_costmap_2d from ~/ros_ws):
+#   use_maximum: true      static layers combine by maximum, so this layer only
+#                          adds cost; with the default (false) it overwrites
+#                          and would erase the map's walls where nothing moves
+#   trinary_costmap: false keep graded costs; with the default (true) every
+#                          value below 100 counts as free. A map_server map is
+#                          0/100/unknown already, so it is unaffected.
+global_costmap:
+  global_costmap:
+    ros__parameters:
+      use_maximum: true
+      trinary_costmap: false
+      activity_layer:
+        plugin: "nav2_costmap_2d::StaticLayer"
+        map_topic: /lab_motion/activity_grid
+        map_subscribe_transient_local: true
+        subscribe_to_updates: true
+        footprint_clearing_enabled: false
+        enabled: true
+
+# Not yet tested: a rolling-window local costmap (StaticLayer takes a different
+# code path there). Try it in the global costmap first.
+local_costmap:
+  local_costmap:
+    ros__parameters:
+      use_maximum: true
+      trinary_costmap: false
+      activity_layer:
+        plugin: "nav2_costmap_2d::StaticLayer"
+        map_topic: /lab_motion/activity_grid
+        map_subscribe_transient_local: true
+        subscribe_to_updates: true
+        footprint_clearing_enabled: false
+        enabled: true

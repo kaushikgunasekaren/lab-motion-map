@@ -21,6 +21,7 @@ This repo starts from RavenScope and adds:
   **The lab's map is in the repo** as [`lab.scan.json`](lab.scan.json) (preview: [`docs/lab-scan.png`](docs/lab-scan.png)). It is *layout-only* (`--layout-only`): floor plan, walls and zones, but no router or board positions yet, so `/map` shows the room without links. Regenerate it with `--hub` / `--node` once the boards are mounted.
 - **Unit tests** (`tests/`): `python -m unittest discover tests`.
 
+- **ROS 2 bridge** (`ravenscope/ros_bridge.py`, `ros/`): publishes the sensing as ROS 2 topics and a motion-cost layer for Nav2; see [ROS 2](#ros-2-topics-and-a-nav2-costmap-layer).
 - **MCP server** (`ravenscope/mcp_server.py`): read-only tools so Claude or any MCP client can ask what the lab is doing; see [MCP server](#mcp-server-ask-claude-about-the-lab).
 - **Fewer false alarms on fixed nodes**: the RSSI noise floor skips the first window, uses the 95th percentile with a 15 % margin, and never goes below 0.6 dB for MQTT nodes (integer-dB RSSI flickers by 1 dB in an empty room).
 
@@ -244,3 +245,29 @@ Each link votes for the floor near the line between its two radios; the snapshot
     raven-scope-mcp --url http://127.0.0.1:8731      # stdio transport
 
 Read-only tools: `get_room_state`, `get_zone_activity`, `get_node_health`, `get_vitals` (CSI nodes: still-person presence, breathing rate, through-wall motion, trained posture class) and `get_recent_events`. Add it to an MCP client as a stdio server running that command. It reports where motion is and whether the room looks occupied; it does not identify or count people.
+
+## ROS 2: topics and a Nav2 costmap layer
+
+`ravenscope/ros_bridge.py` follows a running RavenScope over HTTP (`/api/lab`, `/api/stream`) and republishes it with standard ROS 2 messages; RavenScope itself stays stdlib-only. rclpy comes from a ROS 2 install, not pip, and the project's `.venv` cannot import it, so the bridge runs with the system Python:
+
+    python -m ravenscope --backend mqtt --lab lab.scan.json        # the sensor side, as usual
+    ros/run_bridge.sh --url http://127.0.0.1:8731                  # sources /opt/ros/lyrical
+
+| Topic (`/lab_motion/…`) | Type | Content |
+|---|---|---|
+| `state`, `zone`, `presence`, `posture` | std_msgs/String (latched) | room state, hottest zone, CSI presence, trained posture |
+| `occupied` | std_msgs/Bool (latched) | moving, or a still person seen by the CSI tier |
+| `motion_energy`, `breathing_rate` | std_msgs/Float32 | 0..1; breaths/min (NaN when not read) |
+| `snapshot` | std_msgs/String | the full snapshot as JSON |
+| `activity_grid` (+ `_updates`) | nav_msgs/OccupancyGrid, map_msgs/OccupancyGridUpdate | motion heat as cost 0..100 in the map frame |
+| `lab_map` | nav_msgs/OccupancyGrid (latched) | scanned floor plan and walls |
+| `markers` | visualization_msgs/MarkerArray | walls, zones, router, boards, links |
+| `/diagnostics`, `/tf_static` | | room, zones, links, CSI calibration; `map → lab_motion` |
+
+**Frames.** With `--align auto` and a lab file from `tools/usd_to_lab.py`, the map frame is the scan's own frame, so the grids sit on the scanning robot's map: on `lab.scan.json`, 97 % of the scan's obstacle voxels land on occupied `lab_map` cells (the rest within one cell). For other lab files, place the lab with `--align X,Y,YAW`.
+
+**Nav2.** Add `ros/nav2_activity_layer.yaml` to the costmap params: one more `StaticLayer` on `/lab_motion/activity_grid` with `subscribe_to_updates`, plus two settings that are costmap-wide in Nav2: `use_maximum: true` (otherwise the layer overwrites and erases the map's walls where nothing moves) and `trinary_costmap: false` (otherwise every cost below 100 counts as free). Cost appears only once RavenScope is calibrated and the room reads MOTION/ACTIVE, and fades over `--hold` seconds (default 5). Tested with `nav2_costmap_2d` from the pixi workspace (`~/ros_ws`, robostack lyrical) talking to the system-ROS bridge (`RMW_IMPLEMENTATION=rmw_fastrtps_cpp` on both): on the simulated example lab the costmap kept all wall cells lethal in every sample and gained up to ~720 activity cells while the walker moved, back to zero a few seconds after. Not yet tested on a robot or in a rolling local costmap.
+
+**RViz.** `rviz2 -d ros/lab_motion.rviz` shows the lab map, the activity grid as a costmap overlay, the markers and TF.
+
+Limits: zone-level (about 1.5 m) and only as good as the board positions in the lab file. `lab.scan.json` is layout-only for now, so `activity_grid` stays empty until the router and boards are placed (`lab_map` and the other topics still publish). It reports where motion is; it never identifies or counts people.
