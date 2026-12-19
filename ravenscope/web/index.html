@@ -254,8 +254,8 @@ canvas#radar{position:absolute; inset:0; width:100%; height:100%}
 <script>
 const $ = s => document.querySelector(s);
 const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
-const STATE_COLOR = {EMPTY:'#9fb0c3', STILL:'#6aa8ff', MOTION:'#2fe3cf', ACTIVE:'#ffc24a'};
-const SUB = {EMPTY:'no occupancy detected', STILL:'present · little movement',
+const STATE_COLOR = {'NO DATA':'#ff6b85', EMPTY:'#9fb0c3', STILL:'#6aa8ff', MOTION:'#2fe3cf', ACTIVE:'#ffc24a'};
+const SUB = {'NO DATA':'no readings from any link — check the nodes and the bridge', EMPTY:'no occupancy detected', STILL:'present · little movement',
   MOTION:'movement detected', ACTIVE:'continuous activity'};
 const THR = {still:0.10, motion:0.28, active:0.62};
 

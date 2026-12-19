@@ -19,6 +19,16 @@ Notes
   settle to zero instead of freezing at whatever it was when the node died.
 * Publish at least as fast as the engine samples (default every 0.4 s), or
   readings get repeated between messages.
+
+CSI
+---
+Nodes running the CSI firmware also publish every frame's channel state on
+
+    lab/csi/w1/csi   {"csi": "<base64 LLTF>", "peer": "hub", "rssi": -48, "t": 123456789}
+
+(see ravenscope/csi.py for the format). Those are queued and handed to the
+engine's CSI stage through ``drain_csi()``; the RSSI links above keep working
+unchanged, so old RSSI-only nodes and new CSI nodes can be mixed.
 """
 
 from __future__ import annotations
@@ -27,11 +37,14 @@ import json
 import math
 import threading
 import time
-from typing import Callable, Dict, Optional, Tuple
+from collections import deque
+from typing import Callable, Dict, List, Optional, Tuple
 
+from ..csi import CsiFrame, frame_from_message
 from .base import CaptureBackend, Sample
 
 DEFAULT_TOPIC = "lab/csi/+/features"
+DEFAULT_CSI_TOPIC = "lab/csi/+/csi"
 
 
 class MqttBackend(CaptureBackend):
@@ -43,7 +56,9 @@ class MqttBackend(CaptureBackend):
                  topic: str = DEFAULT_TOPIC, username: Optional[str] = None,
                  password: Optional[str] = None, field: str = "rssi",
                  stale_s: float = 12.0,
-                 client_factory: Optional[Callable[[], object]] = None):
+                 client_factory: Optional[Callable[[], object]] = None,
+                 csi_topic: Optional[str] = DEFAULT_CSI_TOPIC,
+                 csi_queue: int = 4000):
         self._host = host
         self._port = int(port)
         self._topic = topic
@@ -56,6 +71,11 @@ class MqttBackend(CaptureBackend):
         parts = topic.split("/")
         # position of the node name in a topic, taken from the '+' wildcard
         self._node_idx = parts.index("+") if "+" in parts else None
+        self._csi_topic = csi_topic or None
+        cparts = (csi_topic or "").split("/")
+        self._csi_node_idx = cparts.index("+") if "+" in cparts else None
+        self._csi: "deque[CsiFrame]" = deque(maxlen=csi_queue)
+        self.csi_frames = 0
 
         self._lock = threading.Lock()
         self._latest: Dict[str, Tuple[float, float]] = {}   # link -> (received, value)
@@ -87,6 +107,34 @@ class MqttBackend(CaptureBackend):
         if not links:
             return None
         return Sample(ts=now, links=links, ssids=ssids, primary=None, unit="dBm")
+
+    def drain_csi(self) -> List[CsiFrame]:
+        """CSI frames received since the last call (oldest first)."""
+        self._ensure_started()
+        with self._lock:
+            out = list(self._csi)
+            self._csi.clear()
+        return out
+
+    def handle_csi(self, topic: str, payload: bytes, now: Optional[float] = None) -> bool:
+        """Parse one CSI message. Returns True if it queued a frame."""
+        parts = topic.split("/")
+        if self._csi_node_idx is None or len(parts) <= self._csi_node_idx:
+            return False
+        try:
+            data = json.loads(payload)
+        except Exception:
+            return False
+        if not isinstance(data, dict):
+            return False
+        f = frame_from_message(parts[self._csi_node_idx], data,
+                               now if now is not None else time.time())
+        if f is None:
+            return False
+        with self._lock:
+            self._csi.append(f)
+            self.csi_frames += 1
+        return True
 
     def close(self) -> None:
         c = self._client
@@ -157,9 +205,25 @@ class MqttBackend(CaptureBackend):
         self.connected = not failed
         if not failed:
             client.subscribe(self._topic)     # re-subscribe after every reconnect
+            if self._csi_topic:
+                client.subscribe(self._csi_topic)
 
     def _on_disconnect(self, client, userdata, *rest) -> None:
         self.connected = False
 
     def _on_message(self, client, userdata, msg) -> None:
-        self.handle(msg.topic, msg.payload)
+        if self._csi_topic and _topic_matches(self._csi_topic, msg.topic):
+            self.handle_csi(msg.topic, msg.payload)
+        else:
+            self.handle(msg.topic, msg.payload)
+
+
+def _topic_matches(pattern: str, topic: str) -> bool:
+    """MQTT wildcard match ('+' one level, '#' the rest)."""
+    p, t = pattern.split("/"), topic.split("/")
+    for i, part in enumerate(p):
+        if part == "#":
+            return True
+        if i >= len(t) or (part != "+" and part != t[i]):
+            return False
+    return len(p) == len(t)

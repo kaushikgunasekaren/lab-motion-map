@@ -54,6 +54,7 @@ canvas{display:block;width:100%;border-radius:14px;background:#070a14}
   <span class="brand">RavenScope · zone map</span>
   <a href="/">dashboard</a>
   <a href="/lab">how it works</a>
+  <a href="/vitals">vitals (CSI)</a>
   <span class="sp"></span>
   <span class="chip"><span class="dot" id="sdot"></span><span id="sstate">connecting…</span></span>
   <span class="chip" id="sback">backend: –</span>
@@ -144,6 +145,19 @@ function draw(){
     ctx.setLineDash([]);
     ctx.fillStyle=hot?css('--amber'):css('--dim');
     ctx.fillText(z.name,X(z.x0)+7,Y(z.y0)+16);
+  });
+
+  // scanned floor plan (from tools/usd_to_lab.py), faint, under walls and zones
+  if(lab.floorplan){const fp=lab.floorplan,c=fp.cell,n=fp.rows.length;
+    const col={W:'rgba(255,194,74,.30)',f:'rgba(106,168,255,.22)',o:'rgba(159,176,195,.12)'};
+    fp.rows.forEach((row,j)=>{for(let i=0;i<row.length;i++){const k=col[row[i]]; if(!k)continue;
+      ctx.fillStyle=k; ctx.fillRect(X(i*c),Y(j*c),c*s+.5,c*s+.5)}})}
+
+  // walls (optional in the lab model): links crossing one are through-wall links
+  (lab.walls||[]).forEach(wl=>{
+    ctx.strokeStyle=css('--amber'); ctx.lineWidth=4; ctx.globalAlpha=.75;
+    ctx.beginPath(); ctx.moveTo(X(wl.x0),Y(wl.y0)); ctx.lineTo(X(wl.x1),Y(wl.y1)); ctx.stroke();
+    ctx.globalAlpha=1;
   });
 
   // links

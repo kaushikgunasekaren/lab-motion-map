@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>RavenScope — activity</title>
+<style>
+:root{
+  --bg:#05070d; --text:#f4f7fb; --dim:rgba(244,247,251,.62); --faint:rgba(244,247,251,.38);
+  --glass:rgba(255,255,255,.055); --stroke:rgba(255,255,255,.14); --stroke-hi:rgba(255,255,255,.28);
+  --teal:#2fe3cf; --blue:#6aa8ff; --indigo:#8a7dff; --amber:#ffc24a; --crit:#ff6b85; --slate:#9fb0c3;
+  --ui:-apple-system,BlinkMacSystemFont,"SF Pro Display","Helvetica Neue",system-ui,sans-serif;
+  --mono:ui-monospace,"SF Mono",Menlo,Monaco,Consolas,monospace; --r:22px;
+}
+*{box-sizing:border-box} html,body{margin:0}
+body{background:var(--bg);color:var(--text);font-family:var(--ui);-webkit-font-smoothing:antialiased;line-height:1.5}
+.wrap{max-width:1180px;margin:0 auto;padding:0 20px 60px}
+.glass{background:var(--glass);border:1px solid var(--stroke);border-radius:var(--r);box-shadow:0 10px 40px rgba(0,0,0,.35),inset 0 1px 0 var(--stroke-hi)}
+.strip{position:sticky;top:0;z-index:20;margin:0 -20px;padding:10px 20px;background:rgba(5,7,13,.85);
+  border-bottom:1px solid var(--stroke);display:flex;gap:14px;align-items:center;flex-wrap:wrap;font-size:13px}
+.strip .brand{font-weight:650}
+.strip a{color:var(--dim);text-decoration:none;border:1px solid var(--stroke);padding:3px 10px;border-radius:99px}
+.strip a:hover{color:var(--text);border-color:var(--stroke-hi)}
+.chip{display:inline-flex;align-items:center;gap:7px;padding:3px 11px;border-radius:99px;border:1px solid var(--stroke);color:var(--dim);font-family:var(--mono);font-size:12px}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--slate)}
+.sp{flex:1}
+h1{font-size:28px;margin:28px 0 4px} .lede{color:var(--dim);margin:0 0 18px;max-width:860px}
+.grid{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:18px;align-items:start}
+@media (max-width:900px){.grid{grid-template-columns:1fr}}
+.card{padding:18px}
+.label{font:600 11px var(--mono);color:var(--faint);letter-spacing:.12em;text-transform:uppercase}
+.big{font-size:44px;font-weight:700;letter-spacing:-.02em;margin:4px 0 2px;line-height:1.1}
+.sub{color:var(--dim);font-size:14px;min-height:21px}
+.src{display:inline-block;margin-top:10px;font:600 11px var(--mono);padding:3px 9px;border-radius:99px;border:1px solid var(--stroke);color:var(--dim)}
+.src.trained{color:var(--teal);border-color:rgba(47,227,207,.45)}
+canvas{display:block;width:100%;height:120px;margin-top:16px;border-radius:12px;background:#070a14}
+.feat{display:grid;grid-template-columns:150px 1fr 60px;gap:8px;align-items:center;font-size:13px;margin:7px 0}
+.feat .bar{height:6px;border-radius:3px;background:rgba(255,255,255,.08);overflow:hidden}
+.feat .bar i{display:block;height:100%;background:var(--blue);transition:width .25s}
+.feat span:last-child{font-family:var(--mono);color:var(--dim);text-align:right}
+.feat small{color:var(--faint)}
+.btns{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}
+button,input{font:inherit;font-size:13px;color:var(--text);background:rgba(255,255,255,.06);border:1px solid var(--stroke);border-radius:10px;padding:7px 12px}
+button{cursor:pointer} button:hover{border-color:var(--stroke-hi)}
+button.rec{border-color:rgba(255,107,133,.5);color:var(--crit)}
+button:disabled{opacity:.45;cursor:default}
+input{width:100%} .row{display:flex;gap:8px;margin-top:8px} .row input{flex:1} .row input.sec{width:80px;flex:none}
+.recbox{display:none;margin-top:12px;padding:10px 12px;border-radius:12px;border:1px solid rgba(255,107,133,.45);background:rgba(255,107,133,.08);color:var(--crit);font-size:14px}
+.recbox.on{display:block}
+table{width:100%;border-collapse:collapse;font-size:13px;margin-top:8px}
+td{padding:5px 0;border-bottom:1px solid rgba(255,255,255,.06)} td:last-child{text-align:right}
+td button{padding:2px 8px;font-size:12px}
+.note{color:var(--faint);font-size:12.5px;margin-top:12px}
+.log{font-family:var(--mono);font-size:12px;color:var(--dim);max-height:180px;overflow:auto;margin-top:8px}
+</style>
+</head>
+<body>
+<div class="wrap">
+<div class="strip">
+  <span class="brand">RavenScope · activity</span>
+  <a href="/">dashboard</a><a href="/lab">how it works</a><a href="/map">zone map</a><a href="/vitals">vitals (CSI)</a>
+  <span class="sp"></span>
+  <span class="chip"><span class="dot" id="sdot"></span><span id="sstate">connecting…</span></span>
+  <span class="chip" id="slinks">links: –</span>
+  <button id="recal" title="stay still or leave the room for 30 s after pressing">Recalibrate</button>
+</div>
+
+<h1>What is happening</h1>
+<p class="lede">The activity is read from the shape of the signal-strength disturbance over the last 8 seconds:
+how long it lasts, how deep the fades are, how fast they swing, and whether the level settles somewhere new.
+This is the RSSI tier, so it tells kinds of movement apart, not body poses. Record your own examples on the right
+to teach it the activities that matter in your room.</p>
+
+<div class="grid">
+  <div class="glass card">
+    <div class="label">Activity now</div>
+    <div class="big" id="act">–</div>
+    <div class="sub" id="actsub">&nbsp;</div>
+    <span class="src" id="src">–</span>
+    <canvas id="trace"></canvas>
+    <div style="height:14px"></div>
+    <div class="label">Features (8 s window)</div>
+    <div id="feats"></div>
+    <div class="label" style="margin-top:16px">Recent changes</div>
+    <div class="log" id="log"></div>
+  </div>
+
+  <div class="glass card">
+    <div class="label">Teach it</div>
+    <p class="note" style="margin-top:6px">Pick an activity, press record, then do it until the countdown ends.
+    The first 4 s are skipped so the window only holds the new activity. About 20–30 s per activity is enough to start;
+    once two activities have 10 or more examples, the trained classifier replaces the built-in rules.</p>
+    <div class="btns" id="presets"></div>
+    <div class="row"><input id="custom" placeholder="or type a label, e.g. typing at bench" maxlength="40" />
+      <input class="sec" id="secs" type="number" min="5" max="120" value="25" title="seconds" /></div>
+    <div class="btns"><button class="rec" id="recbtn">● Record</button><button id="stopbtn" disabled>Stop</button></div>
+    <div class="recbox" id="recbox"></div>
+    <div class="label" style="margin-top:18px">Recorded examples</div>
+    <table id="trained"></table>
+    <div class="btns"><button id="clearall">Forget all examples</button></div>
+  </div>
+</div>
+</div>
+
+<script>
+const $=id=>document.getElementById(id);
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const SUB={'no movement':'nothing above the noise floor: empty, or someone keeping still',
+  'small movements':'sustained but shallow: working at a bench, fidgeting, gesturing',
+  'walking around':'sustained, deep, repeated fades',
+  'vigorous movement':'sustained, deep and fast: exercise, lifting, waving',
+  'passing through':'one short burst that has ended',
+  'posture change':'a burst, then the level settled somewhere new: sat down, stood up, or an object moved',
+  'calibrating':'learning the quiet room: stay still','warming up':'filling the 8 s window'};
+const FEAT=[['busy','time moving',1,''],['p2p','fade depth',12,' dB'],['rate','swing rate',2.5,' /s'],
+  ['shift','level shift',8,' dB'],['tail_sd','last 2 s wobble',3,' dB'],['e_mean','mean energy',1,''],['n_active','links moving',4,'']];
+const PRESETS=['no movement','walking around','small movements','sitting down / standing up','vigorous movement','passing through'];
+let chosen=PRESETS[1], st=null; const hist=[];
+
+$('presets').innerHTML=PRESETS.map(p=>`<button data-p="${esc(p)}">${esc(p)}</button>`).join('');
+function mark(){document.querySelectorAll('#presets button').forEach(b=>b.style.borderColor=b.dataset.p===chosen&&!$('custom').value?'var(--teal)':'')}
+$('presets').onclick=e=>{const b=e.target.closest('button'); if(!b)return; chosen=b.dataset.p; $('custom').value=''; mark()};
+$('custom').oninput=mark; mark();
+
+async function post(path,body){
+  const r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body||{})});
+  const j=await r.json().catch(()=>({})); if(!r.ok) alertBox(j.error||('error '+r.status)); return j;
+}
+function alertBox(msg){const b=$('recbox'); b.classList.add('on'); b.textContent=msg; setTimeout(()=>{if(!(st&&st.recording))b.classList.remove('on')},4000)}
+$('recbtn').onclick=()=>post('/api/activity/record',{label:($('custom').value.trim()||chosen),seconds:+$('secs').value||25});
+$('stopbtn').onclick=()=>post('/api/activity/stop');
+$('recal').onclick=()=>post('/api/recalibrate');
+$('clearall').onclick=()=>{ if(confirm('Forget every recorded example?')) post('/api/activity/clear',{}) };
+$('trained').onclick=e=>{const b=e.target.closest('button[data-l]'); if(b) post('/api/activity/clear',{label:b.dataset.l})};
+
+function drawTrace(){
+  const cv=$('trace'),dpr=devicePixelRatio||1,w=cv.clientWidth,h=cv.clientHeight;
+  cv.width=w*dpr;cv.height=h*dpr;const c=cv.getContext('2d');c.setTransform(dpr,0,0,dpr,0,0);c.clearRect(0,0,w,h);
+  if(hist.length<2)return;
+  const names=[...new Set(hist.flatMap(p=>Object.keys(p.r)))], cols=['#2fe3cf','#8a7dff','#6aa8ff','#ffc24a'];
+  let lo=1e9,hi=-1e9; hist.forEach(p=>Object.values(p.r).forEach(v=>{lo=Math.min(lo,v);hi=Math.max(hi,v)}));
+  if(hi-lo<6){const m=(hi+lo)/2;lo=m-3;hi=m+3}
+  const t1=hist[hist.length-1].t,t0=t1-30,X=t=>(t-t0)/30*w,Y=v=>h-6-(v-lo)/(hi-lo)*(h-12);
+  names.forEach((n,i)=>{c.strokeStyle=cols[i%4];c.lineWidth=1.5;c.beginPath();let s=false;
+    hist.forEach(p=>{if(p.r[n]===undefined)return;const x=X(p.t),y=Y(p.r[n]);s?c.lineTo(x,y):c.moveTo(x,y);s=true});c.stroke();
+    c.fillStyle=cols[i%4];c.font=`11px ${getComputedStyle(document.body).fontFamily}`;c.fillText(n.replace('>',' → '),8,14+i*14)});
+  c.fillStyle='rgba(244,247,251,.38)';c.fillText(`last 30 s · RSSI ${lo.toFixed(0)}…${hi.toFixed(0)} dBm`,w-170,h-8);
+}
+
+function render(){
+  const d=st; $('sstate').textContent=d.calibrating?`calibrating ${Math.ceil(d.calib_remaining)}s`:d.state;
+  $('sdot').style.background={'NO DATA':'#ff6b85',EMPTY:'#9fb0c3',STILL:'#6aa8ff',MOTION:'#2fe3cf',ACTIVE:'#ffc24a'}[d.state]||'#9fb0c3';
+  $('slinks').textContent=`links: ${d.n_links}`;
+  const a=d.state==='NO DATA'?'no data':(d.activity||'–');
+  $('act').textContent=a; $('actsub').textContent=d.state==='NO DATA'?'no readings: check the nodes and the bridge':(SUB[a]||'your recorded label');
+  const s=$('src'); s.className='src'+(d.activity_source==='trained'?' trained':'');
+  s.textContent=d.activity_source==='trained'?`trained · ${Math.round(d.activity_conf*100)} % of neighbours agree · rules say "${d.activity_rule}"`
+    :d.activity_source==='rules'?'built-in rules':'–';
+  const f=d.activity_feats||{};
+  $('feats').innerHTML=FEAT.map(([k,n,mx,u])=>`<div class="feat"><span>${n}</span><div class="bar"><i style="width:${Math.min(100,(f[k]||0)/mx*100).toFixed(1)}%"></i></div><span>${f[k]===undefined?'–':(+f[k]).toFixed(k==='n_active'?0:2)+u}</span></div>`).join('');
+  const rb=$('recbox'),rec=d.recording;
+  if(rec){rb.classList.add('on');rb.textContent=`● recording "${rec.label}": ${Math.max(0,rec.left).toFixed(0)} s left, ${rec.n} examples so far`}
+  else if(rb.textContent.startsWith('●')) rb.classList.remove('on');
+  $('recbtn').disabled=!!rec||d.calibrating; $('stopbtn').disabled=!rec;
+  const tr=d.trained||{};
+  $('trained').innerHTML=Object.keys(tr).length?Object.entries(tr).map(([l,n])=>`<tr><td>${esc(l)}</td><td>${n}${n<10?' <small style="color:var(--amber)">(need 10)</small>':''} <button data-l="${esc(l)}">forget</button></td></tr>`).join('')
+    :'<tr><td style="color:var(--faint)">none yet: using the built-in rules</td><td></td></tr>';
+  const r={}; (d.links||[]).filter(l=>!l.stale).forEach(l=>r[l.bssid]=l.clean); hist.push({t:d.ts,r});
+  while(hist.length&&hist[0].t<d.ts-31)hist.shift(); drawTrace();
+}
+function log(ev){const el=$('log');const t=new Date(ev.ts*1000).toLocaleTimeString();
+  el.insertAdjacentHTML('afterbegin',`<div>${t} · ${esc(ev._event)}: ${esc(ev.detail)}</div>`); while(el.children.length>40)el.lastChild.remove()}
+
+const es=new EventSource('/api/stream');
+es.addEventListener('state',e=>{try{st=JSON.parse(e.data);render()}catch(_){}});
+es.addEventListener('event',e=>{try{const ev=JSON.parse(e.data);if(ev._event==='activity'||ev._event==='transition')log(ev)}catch(_){}});
+addEventListener('resize',drawTrace);
+</script>
+</body>
+</html>

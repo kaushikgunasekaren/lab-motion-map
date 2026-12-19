@@ -37,7 +37,7 @@ def _native_backend(iface: Optional[str], allow_sudo: bool) -> Optional[CaptureB
 def select_backend(kind: str = "auto", iface: Optional[str] = None,
                    allow_sudo: bool = False, ping_host: Optional[str] = None,
                    mqtt: Optional[dict] = None,
-                   lab=None) -> CaptureBackend:
+                   lab=None, labsim: Optional[dict] = None) -> CaptureBackend:
     """Pick a capture backend.
 
     kind: auto | linux | macos | windows | ping | simulate | mqtt | labsim
@@ -51,7 +51,7 @@ def select_backend(kind: str = "auto", iface: Optional[str] = None,
     if kind == "labsim":
         if lab is None:
             raise RuntimeError("labsim backend needs a lab model: --lab lab.json")
-        return LabSimBackend(lab)
+        return LabSimBackend(lab, **(labsim or {}))
     if kind == "mqtt":
         b = MqttBackend(**(mqtt or {}))
         if not b.available():

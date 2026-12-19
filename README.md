@@ -9,15 +9,47 @@ This repo starts from RavenScope and adds:
 - **`/lab` explainer page**: an interactive walk-through of multipath physics and of each processing stage, fed by your live signal. The engine now exposes the intermediate stages for it.
 - **Lab model and zone map** (`ravenscope/labmodel.py`, `lab.example.json`, `/map`): a JSON file gives the room size, hub, node positions and named zones. Each link's motion energy is spread over the floor near the straight line between its node and the hub (radio tomographic imaging weighting), and each zone gets the mean of that heat. The hottest zone is named while the room reads MOTION or ACTIVE. Run with `--lab lab.json`; the page is at `/map`, the geometry at `/api/lab`, and the snapshot gains `zone`, `zones`, `heat` and `peak`.
 - **`labsim` backend**: a virtual walker tours the zones of a lab model and shadows the links it crosses, with 1 dB steps like the ESP32. Try it with `raven-scope --backend labsim --lab lab.example.json`. It is a simulator, and the page says so.
+- **CSI tier** (`ravenscope/csi.py`, `/vitals`): the node sketch now also streams the channel state (52 subcarrier amplitudes) of every frame it hears from the router and the other nodes, about 50 frames/s per link. On top of it: **motion that works through walls** (links that cross a wall drawn in the lab model's `"walls"` are labelled through-wall), **static presence** (a still person changes each link's profile against the empty room), **breathing rate** for a still person near a link, and **posture classification** you train on your room (standing / sitting / lying / empty). CSI motion also feeds the room state and the zone map. The `labsim` backend simulates CSI too, so the page can be tried without boards. Details and limits are in [the CSI section](#csi-tier-through-walls-breathing-posture).
+- **Lab model from a USD scan** (`tools/usd_to_lab.py`): turns a lidar scan of the room (e.g. the robot dog's `lab_env.usda`: a 0.1 m voxel mesh named `obstacles`) into a lab model. It straightens the room (the dominant wall angle is rotated away), fits the outline as walls, turns furniture clusters into zones (`Area 1`, `Area 2`, … from the largest; rename them), and keeps a coarse floor plan that `/map` draws under the heat map. The router and boards aren't in a scan: pass their positions in the scan's coordinates, or add prims named `hub`, `w1`, `w2`, … to the USD.
+
+      python tools/usd_to_lab.py ~/Downloads/lab_env.usda -o lab.scan.json --png lab.scan.png \
+          --hub X,Y --node w1=X,Y --node w2=X,Y
+      python -m ravenscope --backend mqtt --lab lab.scan.json
+
+  A board placed outside the fitted walls (in a corridor, say) gets through-wall links. Add partitions the scan missed with `--wall X0,Y0,X1,Y1`. On `lab_env.usda` it finds a 17.4 m x 26.6 m room rotated 5.25° and 12 furniture zones.
 - **Unit tests** (`tests/`): `python -m unittest discover tests`.
 
 Planned, not built yet: a tracker (smoothing the zone over time), `lab/map/#` publishing, an MCP server, and a way to draw the lab model in the browser instead of editing JSON.
 
-**Honest limits.** Passive sensing shows where motion is, not who it is. Expect one trackable walker at about 1.5 m error, blurring of several people, and a still person mostly missed. It senses people who have not opted in, so tell everyone who works in the lab that it is running.
+**Honest limits.** Passive sensing shows where motion is, not who it is. Expect one trackable walker at about 1.5 m error and blurring of several people. With RSSI alone a still person is mostly missed; with CSI nodes a still person near a link shows up as a profile change, and their breathing once they have kept still for about 20 s. It senses people who have not opted in, so tell everyone who works in the lab that it is running.
 
 Tested so far: the backend against a real MQTT broker with simulated nodes (links appear by node name, motion raises the state to ACTIVE, and it settles afterwards). With a short 10-second calibration and 1 dB RSSI steps, the noise floor was underestimated and caused some false MOTION in quiet periods; use the default 30-second calibration.
 
 Zone map, in the simulator only (example lab, 6 nodes, 8 seeds): while the walker is moving inside a zone, a zone is named 82 % of the time and it is the right one 72 % of the time. After the walker leaves, RavenScope's room state can stay ACTIVE for up to about 20 s (the slow baseline absorbs the walker's shadowing, and the return to normal reads as motion), and a zone stays named during that time. Real-hardware numbers will differ.
+
+## CSI tier: through walls, breathing, posture
+
+The classic ESP32 (ESP-WROOM-32) reports Channel State Information for every frame it receives: amplitude and phase on the 52 data subcarriers of a 20 MHz channel. RSSI collapses that into one number in 1 dB steps; CSI keeps the shape of the multipath, which a body changes long before it moves the total power by a dB.
+
+**Data path.** Each node enables CSI on the legacy long training field and pings the router 50 times a second. For every frame from the router, or from another node (same vendor prefix), it sends `{"csi":"<base64 of 128 bytes>","peer":"hub","rssi":-48,"t":<µs>}`, at most one frame per 15 ms per transmitter. Over serial that is ~25 kB/s per node, so the CSI build runs at 921600 baud; `tools/serial_bridge.py` routes those lines to `lab/csi/<node>/csi` and the `mqtt` backend queues them for the engine. The radio's microsecond timestamp is used for timing, so bursts from serial or MQTT don't smear the signal.
+
+**Processing** (`ravenscope/csi.py`, stdlib only). Frames are binned at 10 Hz per link and each bin is divided by its mean, which cancels automatic gain changes.
+
+| Output | How |
+|---|---|
+| Motion | Mean over subcarriers of each subcarrier's spread over the last second, against the link's quiet level from calibration. Joins the room state and the zone map (max of RSSI and CSI per link). |
+| Through-wall | Same detector; a link whose node-to-hub line crosses a `"walls"` segment in the lab model is labelled through-wall on `/vitals` and drawn on `/map`. |
+| Still presence | RMS change of the last 3 s profile (13 groups of 4 subcarriers) from the empty-room profile, above 3× its empty-room wobble. A room the RSSI tier calls EMPTY is shown as STILL. |
+| Breathing | Each subcarrier band-passed to 0.1–0.6 Hz as it arrives; once a second the six strongest are sign-aligned and averaged, and a Hann-windowed spectrum of the still stretch (20–30 s, restarted after any movement) gives the rate. Reported only with one clear peak (≥ 30 % of band power) and in-band power ≥ 3× the empty-room level, both over the window and the last 10 s. |
+| Posture | k-NN (k = 5) on the profile change per link, recorded on `/vitals` while the person is still; needs ≥ 8 examples of two postures; saved to `posture_model.json`. |
+
+**Calibrate with the room empty.** Presence, breathing and posture are all measured against the empty-room profile learned during calibration.
+
+**Simulator results** (`labsim`, desk layout, 2 links; real rooms will be noisier): breathing at 10, 15, 24 and 30 breaths/min read within 0.3/min once the walker had been still for ~20 s, with none reported in the empty room or after leaving; a still walker read as present about 98 % of the time; posture trained on one tour and tested on the next was right 98 % of the time. **Not yet tested on the real boards.**
+
+Try it without boards:
+
+    python -m ravenscope --backend labsim --lab lab.desk.json      # then open /vitals
 
 ---
 
@@ -80,9 +112,13 @@ RavenScope uses **commodity WiFi RSSI**, which is what's available with no extra
 | Coarse through-wall motion | ✅ Live\* | WiFi passes through interior walls; a body in the path still shows up |
 | Coarse direction (left / center / right) | ✅ Live\* | Needs several visible APs; meaningless on a single-AP link |
 | Anomaly alarm (sudden change) | ✅ Live | Robust z-score with debounce + cooldown |
-| Breathing / heart rate | 🔒 Locked | Requires fine-grained **CSI**, not available from commodity RSSI |
-| Pose / skeleton | 🔒 Locked | Requires CSI + a trained model (e.g. an ESP32-S3 CSI feed) |
-| Through-wall *imaging* / counting / ID | 🔒 Locked | Requires CSI hardware; RSSI can't localize, image, or identify |
+| Breathing rate | ✅ With CSI nodes | Still person within a couple of metres of a link line; see [CSI tier](#csi-tier-through-walls-breathing-posture) |
+| Still-person presence | ✅ With CSI nodes | Profile change against the empty room (moved furniture triggers it too) |
+| Through-wall motion | ✅ With CSI nodes | Far more sensitive than RSSI; links crossing a lab-model wall are labelled |
+| Posture (standing / sitting / lying) | ✅ With CSI nodes, trained | k-NN on profile changes you record in your room; retrain if the room changes |
+| Heart rate | 🔒 Locked | Needs cleaner phase than a single-antenna ESP32 gives |
+| Pose / skeleton (keypoints) | 🔒 Locked | Needs multi-antenna research NICs and camera-labelled training data |
+| Through-wall *imaging* / counting / ID | 🔒 Locked | Not possible with a few single-antenna links |
 
 **\* About the through-wall and direction rows.** What RavenScope detects is *coarse motion and presence* — "something moved," not "who, where, or how many." Reliability swings a lot with the environment: a body near the laptop↔AP path through a thin interior wall registers well; thick walls, distance, or movement that doesn't sit between the laptop and an access point fade into the noise fast. The strongest, most reliable case is movement that obstructs the line between the laptop and a router. Treat it as a coarse presence/motion sensor that happens to see through interior walls — not a through-wall camera.
 

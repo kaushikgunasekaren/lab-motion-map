@@ -1,14 +1,40 @@
 # ESP32 nodes for RavenScope
 
 `rssi_node/rssi_node.ino` makes an ESP32 report the signal strength of its link to the
-hub router. RavenScope's `mqtt` backend turns each node into one link and runs its normal
-pipeline on it.
+hub router and, by default, the channel state (CSI) of every frame it hears from the router
+and from the other nodes. RavenScope's `mqtt` backend turns each node into one link and runs
+its normal pipeline on it; the CSI frames feed the CSI stage (through-wall motion, breathing,
+posture) shown on `/vitals`.
 
-> **Status: compiles, not yet flashed.** The Python side is tested against a real MQTT broker
-> with a simulated node. The sketch builds for ESP32 Dev Module with arduino-cli (esp32 core
-> 4.0.0, PubSubClient 2.8): 73 % of flash, 15 % of RAM. It has not run on a board.
+> **Status: the CSI build compiles, not yet flashed.** It builds for ESP32 Dev Module with
+> arduino-cli (esp32 core 4.0.0, PubSubClient 2.8): 74 % of flash, 15 % of RAM. The RSSI-only
+> build ran on two CH340 ESP32 boards; the CSI additions have not run on a board yet. The
+> Python side is tested with simulated CSI frames.
 
-    arduino-cli compile --fqbn esp32:esp32:esp32 firmware/rssi_node
+Build and flash one board per node name (serial reporting, CSI on):
+
+    arduino-cli compile --fqbn esp32:esp32:esp32 \
+      --build-property 'compiler.cpp.extra_flags=-DREPORT_SERIAL=1 -DNODE_NAME="w1"' firmware/rssi_node
+    arduino-cli upload -p /dev/ttyUSB0 --fqbn esp32:esp32:esp32 firmware/rssi_node
+
+Repeat with `-DNODE_NAME="w2"` for the second board.
+
+**Testing away from the lab** (e.g. at home with one board): put your home 2.4 GHz network in
+`rssi_node/secrets_home.h` (git ignores it, so the lab's `secrets.h` stays as it is) and add
+`-DUSE_HOME_WIFI=1` to the flags. With one board you get one CSI link, `w1>hub`, to your home
+router: walking between them should light up motion on `/vitals`, sitting still within a metre
+or two of that line should give a breathing rate after ~20 s, and putting the router in the next
+room tests through-wall motion. Run RavenScope without `--lab` (or with a lab file describing
+your home) and calibrate with nobody near the link. Add `-DREPORT_CSI=0` for the old
+RSSI-only behaviour (115200 baud, 20 pings/s).
+
+Then forward both boards to the broker (the CSI build talks at **921600 baud**, the bridge
+default):
+
+    python tools/serial_bridge.py --port /dev/ttyUSB0 --port /dev/ttyUSB1
+
+Every 5 s the bridge prints frames/s per CSI link; expect roughly 40–60 for `w1>hub` and for
+the node-to-node links. If a board prints `# csi queue full`, the serial link is not keeping up.
 
 ## 1. Broker
 
@@ -53,4 +79,7 @@ sampling interval (0.4 s by default).
 - A node that stops publishing keeps reporting its last value for 12 seconds so its motion
   energy settles to zero, then is dropped.
 - Readings are timestamped on arrival, because ESP32 clocks are not synchronised.
-- RSSI has 1 dB resolution. CSI amplitude, added later, should give finer detail.
+- RSSI has 1 dB resolution; CSI gives 52 subcarrier amplitudes per frame. CSI messages are
+  ~240 bytes, so the sketch raises PubSubClient's buffer to 512 bytes for the MQTT build.
+- For breathing and posture, calibrate with the room empty: everything is measured against the
+  empty-room profile. Keep the nodes and the router where they are after training postures.

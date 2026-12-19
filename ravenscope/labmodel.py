@@ -9,8 +9,12 @@ It is a small JSON file (stdlib only, no YAML dependency):
       "room":  {"width": 10.0, "height": 7.0},          # metres
       "hub":   {"x": 5.0, "y": 3.5},
       "nodes": {"w1": {"x": 0.5, "y": 0.5}, ...},
-      "zones": [{"name": "Bench A", "x0": 0, "y0": 0, "x1": 3, "y1": 3.5}, ...]
+      "zones": [{"name": "Bench A", "x0": 0, "y0": 0, "x1": 3, "y1": 3.5}, ...],
+      "walls": [{"x0": 6.0, "y0": 0.0, "x1": 6.0, "y1": 7.0}]   # optional
     }
+
+Walls are optional line segments. A link whose straight line crosses one is
+a through-wall link: the CSI page labels detections on it as through-wall.
 
 Zone mapping uses the radio tomographic imaging idea: a body mostly disturbs a
 link when it stands inside the thin ellipse around the straight line between
@@ -52,6 +56,8 @@ class LabModel:
     hub: Tuple[float, float]
     nodes: Dict[str, Tuple[float, float]]
     zones: List[Zone] = field(default_factory=list)
+    walls: List[Tuple[Tuple[float, float], Tuple[float, float]]] = field(default_factory=list)
+    floorplan: Optional[dict] = None      # from tools/usd_to_lab.py: {"cell": m, "rows": [...]}
 
     @classmethod
     def from_dict(cls, d: dict) -> "LabModel":
@@ -76,7 +82,21 @@ class LabModel:
             x0, x1 = sorted((float(z["x0"]), float(z["x1"])))
             y0, y1 = sorted((float(z["y0"]), float(z["y1"])))
             zones.append(Zone(str(z["name"]), x0, y0, x1, y1))
-        return cls(str(d.get("name", "Lab")), width, height, hub, nodes, zones)
+        walls = []
+        for w in d.get("walls") or []:
+            a = (float(w["x0"]), float(w["y0"]))
+            b = (float(w["x1"]), float(w["y1"]))
+            if a == b:
+                raise ValueError("a wall needs two different end points")
+            walls.append((a, b))
+        fp = d.get("floorplan")
+        if fp is not None:
+            if not (isinstance(fp, dict) and float(fp.get("cell", 0)) > 0
+                    and isinstance(fp.get("rows"), list)
+                    and all(isinstance(r, str) for r in fp["rows"])):
+                raise ValueError("floorplan needs a positive 'cell' and a list of row strings")
+            fp = {"cell": float(fp["cell"]), "rows": fp["rows"]}
+        return cls(str(d.get("name", "Lab")), width, height, hub, nodes, zones, walls, fp)
 
     @classmethod
     def load(cls, path: str) -> "LabModel":
@@ -91,6 +111,9 @@ class LabModel:
             "nodes": {k: {"x": x, "y": y} for k, (x, y) in self.nodes.items()},
             "zones": [{"name": z.name, "x0": z.x0, "y0": z.y0,
                        "x1": z.x1, "y1": z.y1} for z in self.zones],
+            "walls": [{"x0": a[0], "y0": a[1], "x1": b[0], "y1": b[1]}
+                      for a, b in self.walls],
+            **({"floorplan": self.floorplan} if self.floorplan else {}),
         }
 
     def link_ends(self, link: str) -> Optional[Tuple[Tuple[float, float], Tuple[float, float]]]:
@@ -101,6 +124,24 @@ class LabModel:
         if pa is None or pb is None or pa == pb:
             return None
         return pa, pb
+
+    def crosses_wall(self, link: str) -> bool:
+        """True if the straight line of `link` (e.g. ``w1>hub``) crosses a wall."""
+        ends = self.link_ends(link)
+        if ends is None:
+            return False
+        return any(segments_cross(ends[0], ends[1], a, b) for a, b in self.walls)
+
+
+def segments_cross(p1, p2, q1, q2) -> bool:
+    """Proper intersection of segments p1-p2 and q1-q2 (touching at an end
+    point does not count, so a node mounted on a wall is not 'through' it)."""
+    def orient(a, b, c):
+        v = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+        return 0 if abs(v) < 1e-12 else (1 if v > 0 else -1)
+    o1, o2 = orient(p1, p2, q1), orient(p1, p2, q2)
+    o3, o4 = orient(q1, q2, p1), orient(q1, q2, p2)
+    return o1 * o2 < 0 and o3 * o4 < 0
 
 
 def excess_path(px: float, py: float, a: Tuple[float, float], b: Tuple[float, float]) -> float:

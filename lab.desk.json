@@ -1,0 +1,16 @@
+{
+  "name": "Desk test: 2 boards 6 ft apart, router 9 ft out",
+  "room":  {"width": 2.44, "height": 3.35},
+  "hub":   {"x": 1.22, "y": 3.04},
+  "nodes": {
+    "w1": {"x": 0.30, "y": 0.30},
+    "w2": {"x": 2.13, "y": 0.30}
+  },
+  "zones": [
+    {"name": "Board line",  "x0": 0.0,  "y0": 0.0, "x1": 2.44, "y1": 0.6},
+    {"name": "Left side",   "x0": 0.0,  "y0": 0.6, "x1": 1.0,  "y1": 2.6},
+    {"name": "Centre",      "x0": 1.0,  "y0": 0.6, "x1": 1.44, "y1": 2.6},
+    {"name": "Right side",  "x0": 1.44, "y0": 0.6, "x1": 2.44, "y1": 2.6},
+    {"name": "Near router", "x0": 0.0,  "y0": 2.6, "x1": 2.44, "y1": 3.35}
+  ]
+}

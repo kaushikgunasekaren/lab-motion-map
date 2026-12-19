@@ -3,3 +3,7 @@ __pycache__/
 *.db
 .venv/
 firmware/**/build/
+firmware/**/secrets.h
+activity_model.json
+posture_model.json
+firmware/**/secrets_home.h

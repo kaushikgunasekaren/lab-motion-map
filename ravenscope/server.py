@@ -6,6 +6,12 @@ Serves the dashboard pages and these endpoints:
   GET /api/history     -> recent motion track + events + occupancy heatmap
   GET /api/lab         -> lab model geometry (404 without --lab)
   GET /map             -> zone map page
+  GET /activity        -> activity page (record labelled examples)
+  GET /vitals          -> CSI page: breathing, through-wall motion, posture
+  POST /api/posture/record|stop|clear   -> label recording for the posture classifier
+  POST /api/activity/record|stop|clear  -> label recording for the classifier
+  POST /api/recalibrate                 -> relearn the quiet room
+  (POSTs must be application/json, so a cross-site form cannot trigger them)
   GET /api/stream      -> Server-Sent Events: live snapshots + discrete events
 
 No framework, no websockets — just http.server + SSE so it runs anywhere Python
@@ -49,8 +55,12 @@ class _Handler(BaseHTTPRequestHandler):
             return self._serve_file("index.html", "text/html; charset=utf-8")
         if path == "/lab":
             return self._serve_file("lab.html", "text/html; charset=utf-8")
+        if path == "/activity":
+            return self._serve_file("activity.html", "text/html; charset=utf-8")
         if path == "/map":
             return self._serve_file("map.html", "text/html; charset=utf-8")
+        if path == "/vitals":
+            return self._serve_file("vitals.html", "text/html; charset=utf-8")
         if path == "/api/lab":
             if self.lab is None:
                 return self._send(404, b'{"error":"no lab model; start with --lab"}')
@@ -62,6 +72,42 @@ class _Handler(BaseHTTPRequestHandler):
         if path == "/api/stream":
             return self._stream()
         self._send(404, b'{"error":"not found"}')
+
+    def do_POST(self):
+        path = self.path.split("?")[0]
+        if self.headers.get("Content-Type", "").split(";")[0] != "application/json":
+            return self._send(415, b'{"error":"send application/json"}')
+        if path == "/api/recalibrate":
+            self.engine.recalibrate()
+            return self._send(200, b'{"ok":true}')
+        if path.startswith("/api/posture/"):
+            csi = getattr(self.engine, "csi", None)
+            act = getattr(csi, "posture", None) if csi is not None else None
+            prefix = "/api/posture/"
+        else:
+            act = getattr(self.engine, "activity", None)
+            prefix = "/api/activity/"
+        if act is None or not path.startswith(prefix):
+            return self._send(404, b'{"error":"not found"}')
+        try:
+            n = min(int(self.headers.get("Content-Length") or 0), 4096)
+            body = json.loads(self.rfile.read(n) or b"{}")
+        except ValueError:
+            return self._send(400, b'{"error":"bad json"}')
+        try:
+            verb = path[len(prefix):]
+            if verb == "record":
+                secs = max(5.0, min(120.0, float(body.get("seconds", 20))))
+                act.start_recording(str(body.get("label", "")), secs)
+            elif verb == "stop":
+                act.stop_recording()
+            elif verb == "clear":
+                act.clear(body.get("label") or None)
+            else:
+                return self._send(404, b'{"error":"not found"}')
+        except ValueError as e:
+            return self._send(400, json.dumps({"error": str(e)}).encode())
+        return self._send(200, json.dumps({"trained": act.trained_labels()}).encode())
 
     def _serve_file(self, name, ctype):
         fp = os.path.join(_WEB_DIR, name)

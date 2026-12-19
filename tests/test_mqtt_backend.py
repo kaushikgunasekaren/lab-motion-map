@@ -68,7 +68,7 @@ class MqttBackendTest(unittest.TestCase):
         b.read()                                      # starts the client
         c = b._client
         b._on_connect(c, None, {}, 0)
-        self.assertEqual(c.subscribed, ["lab/csi/+/features"])
+        self.assertEqual(c.subscribed, ["lab/csi/+/features", "lab/csi/+/csi"])
         self.assertTrue(b.connected)
         b._on_disconnect(c, None, 0)
         self.assertFalse(b.connected)

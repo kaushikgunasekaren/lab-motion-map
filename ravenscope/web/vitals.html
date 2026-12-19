@@ -1,0 +1,242 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>RavenScope — vitals (CSI)</title>
+<style>
+:root{
+  --bg:#05070d; --text:#f4f7fb; --dim:rgba(244,247,251,.62); --faint:rgba(244,247,251,.38);
+  --glass:rgba(255,255,255,.055); --stroke:rgba(255,255,255,.14); --stroke-hi:rgba(255,255,255,.28);
+  --teal:#2fe3cf; --blue:#6aa8ff; --indigo:#8a7dff; --amber:#ffc24a; --crit:#ff6b85; --slate:#9fb0c3;
+  --ui:-apple-system,BlinkMacSystemFont,"SF Pro Display","Helvetica Neue",system-ui,sans-serif;
+  --mono:ui-monospace,"SF Mono",Menlo,Monaco,Consolas,monospace; --r:22px;
+}
+*{box-sizing:border-box} html,body{margin:0}
+body{background:var(--bg);color:var(--text);font-family:var(--ui);-webkit-font-smoothing:antialiased;line-height:1.5}
+.wrap{max-width:1180px;margin:0 auto;padding:0 20px 60px}
+.glass{background:var(--glass);border:1px solid var(--stroke);border-radius:var(--r);box-shadow:0 10px 40px rgba(0,0,0,.35),inset 0 1px 0 var(--stroke-hi)}
+.strip{position:sticky;top:0;z-index:20;margin:0 -20px;padding:10px 20px;background:rgba(5,7,13,.85);
+  border-bottom:1px solid var(--stroke);display:flex;gap:14px;align-items:center;flex-wrap:wrap;font-size:13px}
+.strip .brand{font-weight:650}
+.strip a{color:var(--dim);text-decoration:none;border:1px solid var(--stroke);padding:3px 10px;border-radius:99px}
+.strip a:hover{color:var(--text);border-color:var(--stroke-hi)}
+.chip{display:inline-flex;align-items:center;gap:7px;padding:3px 11px;border-radius:99px;border:1px solid var(--stroke);color:var(--dim);font-family:var(--mono);font-size:12px}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--slate)}
+.sp{flex:1}
+h1{font-size:28px;margin:28px 0 4px} .lede{color:var(--dim);margin:0 0 18px;max-width:900px}
+.banner{display:none;margin:0 0 18px;padding:12px 16px;border-radius:14px;border:1px solid rgba(255,194,74,.45);background:rgba(255,194,74,.08);color:var(--amber);font-size:14px}
+.banner.on{display:block}
+.grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:18px;align-items:start}
+@media (max-width:900px){.grid{grid-template-columns:1fr}}
+.card{padding:18px}
+.label{font:600 11px var(--mono);color:var(--faint);letter-spacing:.12em;text-transform:uppercase}
+.big{font-size:42px;font-weight:700;letter-spacing:-.02em;margin:4px 0 2px;line-height:1.1}
+.big small{font-size:18px;font-weight:600;color:var(--dim);letter-spacing:0}
+.sub{color:var(--dim);font-size:14px;min-height:21px}
+.tag{display:inline-block;margin:10px 6px 0 0;font:600 11px var(--mono);padding:3px 9px;border-radius:99px;border:1px solid var(--stroke);color:var(--dim)}
+.tag.wall{color:var(--amber);border-color:rgba(255,194,74,.5)}
+.tag.ok{color:var(--teal);border-color:rgba(47,227,207,.45)}
+canvas{display:block;width:100%;border-radius:12px;background:#070a14;margin-top:14px}
+#wave{height:110px} #fall{height:190px}
+table{width:100%;border-collapse:collapse;font-size:13px;margin-top:10px}
+th{font:600 10.5px var(--mono);color:var(--faint);text-align:left;letter-spacing:.08em;text-transform:uppercase;padding:4px 0}
+td{padding:6px 0;border-bottom:1px solid rgba(255,255,255,.06);font-family:var(--mono);font-size:12px;color:var(--dim)}
+td:first-child{color:var(--text)}
+.bar{height:6px;border-radius:3px;background:rgba(255,255,255,.08);overflow:hidden;width:90px;display:inline-block;vertical-align:middle}
+.bar i{display:block;height:100%;background:var(--teal);transition:width .25s}
+.row2{display:flex;gap:18px;align-items:center}
+svg.fig{width:88px;height:88px;flex:none;stroke:var(--text);stroke-width:5;stroke-linecap:round;fill:none;opacity:.9}
+.btns{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}
+button,input,select{font:inherit;font-size:13px;color:var(--text);background:rgba(255,255,255,.06);border:1px solid var(--stroke);border-radius:10px;padding:7px 12px}
+button{cursor:pointer} button:hover{border-color:var(--stroke-hi)}
+button.rec{border-color:rgba(255,107,133,.5);color:var(--crit)}
+button:disabled{opacity:.45;cursor:default}
+.row{display:flex;gap:8px;margin-top:8px} .row input{flex:1} .row input.sec{width:80px;flex:none}
+.recbox{display:none;margin-top:12px;padding:10px 12px;border-radius:12px;border:1px solid rgba(255,107,133,.45);background:rgba(255,107,133,.08);color:var(--crit);font-size:14px}
+.recbox.on{display:block}
+.note{color:var(--faint);font-size:12.5px;margin-top:12px}
+td button{padding:2px 8px;font-size:12px}
+</style>
+</head>
+<body>
+<div class="wrap">
+<div class="strip">
+  <span class="brand">RavenScope · vitals (CSI)</span>
+  <a href="/">dashboard</a><a href="/lab">how it works</a><a href="/map">zone map</a><a href="/activity">activity</a>
+  <span class="sp"></span>
+  <span class="chip"><span class="dot" id="sdot"></span><span id="sstate">connecting…</span></span>
+  <span class="chip" id="srate">CSI: –</span>
+  <button id="recal" title="leave the room (or keep still) for the calibration period after pressing">Recalibrate</button>
+</div>
+
+<h1>Through walls, breathing, posture</h1>
+<p class="lede">This page uses Channel State Information: the amplitude of each of the 52 subcarriers in every Wi-Fi frame a node
+hears, not just the total signal strength. A body changes the shape of that profile, even through a wall. Breathing shows up as a
+slow rhythm on a few subcarriers once a person keeps still for about 20 seconds near a link. Posture is a classifier you train here
+on your own room (standing, sitting, lying…); it is not a body skeleton, which this hardware cannot measure.
+<b>Calibrate with the room empty</b>: the empty-room profile is what presence, breathing and posture are measured against.</p>
+
+<div class="banner" id="banner"></div>
+
+<div class="grid">
+  <div class="glass card">
+    <div class="label">Presence (CSI)</div>
+    <div class="big" id="pres">–</div>
+    <div class="sub" id="pressub">&nbsp;</div>
+    <span class="tag wall" id="walltag" style="display:none">through-wall detection</span>
+    <table><thead><tr><th>link</th><th>frames/s</th><th>motion</th><th>profile change</th><th>breathing</th></tr></thead>
+      <tbody id="links"></tbody></table>
+    <div class="note">Motion: spread of each subcarrier over the last second, relative to the link's quiet level. Profile change:
+    how far the last 3 s differ from the empty room, as a multiple of the empty-room wobble (above 3× counts as someone there,
+    or as something that moved). <span style="color:var(--amber)">wall</span> marks links whose line crosses a wall in the lab model.</div>
+  </div>
+
+  <div class="glass card">
+    <div class="label">Breathing</div>
+    <div class="big" id="bpm">–</div>
+    <div class="sub" id="bsub">&nbsp;</div>
+    <span class="tag" id="btag" style="display:none"></span>
+    <canvas id="wave"></canvas>
+    <div class="note">Band-passed 0.1–0.6 Hz (6–36 breaths/min), the six strongest subcarriers combined, rate from the spectrum of
+    the still stretch (up to 30 s). Shown only with one clear peak, well above the empty-room level. Heart rate is not attempted.</div>
+  </div>
+
+  <div class="glass card">
+    <div class="row2" style="justify-content:space-between"><div class="label">CSI waterfall</div>
+      <select id="linksel"></select></div>
+    <canvas id="fall"></canvas>
+    <div class="note">Last 20 s, subcarrier −26 at the top to +26 at the bottom, each frame normalised to its mean (so gain changes
+    cancel). Brighter = stronger than that subcarrier's average. Walking smears it; breathing makes faint slow bands.</div>
+  </div>
+
+  <div class="glass card">
+    <div class="label">Posture (trained)</div>
+    <div class="row2">
+      <svg class="fig" id="fig" viewBox="0 0 100 100"></svg>
+      <div><div class="big" id="post" style="font-size:34px">–</div><div class="sub" id="postsub">&nbsp;</div></div>
+    </div>
+    <div class="label" style="margin-top:16px">Teach it</div>
+    <p class="note" style="margin-top:6px">Calibrate with the room empty first. Then hold one posture in the spot you care about,
+    press record, and stay still until the countdown ends (moving frames are skipped). Record each posture for 20–30 s, ideally in
+    two or three spots. Once two postures have 8 or more examples the classifier starts. Record “empty” too.</p>
+    <div class="btns" id="presets"></div>
+    <div class="row"><input id="custom" placeholder="or type a label, e.g. sitting at bench B" maxlength="40" />
+      <input class="sec" id="secs" type="number" min="5" max="120" value="25" title="seconds" /></div>
+    <div class="btns"><button class="rec" id="recbtn">● Record</button><button id="stopbtn" disabled>Stop</button></div>
+    <div class="recbox" id="recbox"></div>
+    <table id="trained"></table>
+    <div class="btns"><button id="clearall">Forget all postures</button></div>
+  </div>
+</div>
+</div>
+
+<script>
+const $=id=>document.getElementById(id);
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const PRESETS=['empty','standing','sitting','lying'];
+const FIG={standing:'<circle cx="50" cy="16" r="8"/><path d="M50 25v35M50 34l-15 14M50 34l15 14M50 60l-11 28M50 60l11 28"/>',
+  sitting:'<circle cx="42" cy="18" r="8"/><path d="M42 27v30h26v28M42 36l14 12M28 57h40"/><path d="M24 40v48" opacity=".4"/>',
+  lying:'<circle cx="16" cy="62" r="8"/><path d="M25 64h55M40 64l10-12M80 64l8 10M70 64l6 12M10 76h80" />',
+  empty:'<path d="M20 80h60" opacity=".5"/><path d="M38 40l24 24M62 40L38 64" opacity=".5"/>'};
+const PSUB={moving:'moving: posture is read when the person keeps still',untrained:'not trained yet: record two postures',
+  'no csi':'no CSI frames',calibrating:'learning the empty room',off:'posture classifier off'};
+const BSUB={moving:'someone is moving: breathing is read only while they keep still',
+  warming:'waiting for a still stretch',none:'no breathing above the empty-room level',
+  unclear:'motion is low but there is no single clear rhythm',calibrating:'learning the empty room: leave or keep still',
+  'no csi':'no CSI frames'};
+let chosen=PRESETS[1], st=null; const fall={}; const FALL_S=20;
+
+$('presets').innerHTML=PRESETS.map(p=>`<button data-p="${p}">${p}</button>`).join('');
+function mark(){document.querySelectorAll('#presets button').forEach(b=>b.style.borderColor=b.dataset.p===chosen&&!$('custom').value?'var(--teal)':'')}
+$('presets').onclick=e=>{const b=e.target.closest('button'); if(!b)return; chosen=b.dataset.p; $('custom').value=''; mark()};
+$('custom').oninput=mark; mark();
+async function post(path,body){
+  const r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body||{})});
+  const j=await r.json().catch(()=>({})); if(!r.ok) note(j.error||('error '+r.status)); return j;
+}
+function note(msg){const b=$('recbox'); b.classList.add('on'); b.textContent=msg; setTimeout(()=>{if(!(st&&st.csi&&st.csi.posture&&st.csi.posture.recording))b.classList.remove('on')},4000)}
+$('recbtn').onclick=()=>post('/api/posture/record',{label:($('custom').value.trim()||chosen),seconds:+$('secs').value||25});
+$('stopbtn').onclick=()=>post('/api/posture/stop');
+$('recal').onclick=()=>post('/api/recalibrate');
+$('clearall').onclick=()=>{ if(confirm('Forget every recorded posture?')) post('/api/posture/clear',{}) };
+$('trained').onclick=e=>{const b=e.target.closest('button[data-l]'); if(b) post('/api/posture/clear',{label:b.dataset.l})};
+
+function sizeCanvas(cv){const dpr=devicePixelRatio||1,w=cv.clientWidth,h=cv.clientHeight;cv.width=w*dpr;cv.height=h*dpr;
+  const c=cv.getContext('2d');c.setTransform(dpr,0,0,dpr,0,0);c.clearRect(0,0,w,h);return [c,w,h]}
+function drawWave(w){
+  const [c,W,H]=sizeCanvas($('wave'));
+  if(!w||w.length<2){c.fillStyle='rgba(244,247,251,.38)';c.font='12px '+getComputedStyle(document.body).fontFamily;c.fillText('no breathing signal',12,22);return}
+  let m=0; w.forEach(v=>m=Math.max(m,Math.abs(v))); m=m||1;
+  c.strokeStyle='#2fe3cf';c.lineWidth=2;c.beginPath();
+  w.forEach((v,i)=>{const x=i/(w.length-1)*W,y=H/2-v/m*(H/2-10);i?c.lineTo(x,y):c.moveTo(x,y)});c.stroke();
+}
+function drawFall(){
+  const [c,W,H]=sizeCanvas($('fall')); const name=$('linksel').value, f=fall[name];
+  if(!f||!f.length){c.fillStyle='rgba(244,247,251,.38)';c.font='12px '+getComputedStyle(document.body).fontFamily;c.fillText('waiting for CSI frames',12,22);return}
+  const n=f[0].length, cols=FALL_S*10, cw=W/cols, rh=H/n;
+  const mean=new Array(n).fill(0); f.forEach(v=>v.forEach((x,k)=>mean[k]+=x/f.length));
+  f.forEach((v,i)=>{const x=W-(f.length-i)*cw;
+    v.forEach((a,k)=>{const d=Math.max(-1,Math.min(1,(a-mean[k])/0.08));
+      const r=d>0?47+d*208:47*(1+d), g=d>0?227:227*(1+d)*0.6+30, b=d>0?207-d*130:207*(1+d)*0.8+40;
+      c.fillStyle=`rgb(${r|0},${g|0},${b|0})`;c.fillRect(x,k*rh,cw+.6,rh+.6)})});
+}
+
+function render(){
+  const d=st, cs=d.csi||{};
+  $('sstate').textContent=d.calibrating?`calibrating ${Math.ceil(d.calib_remaining)}s`:d.state;
+  $('sdot').style.background={'NO DATA':'#ff6b85',EMPTY:'#9fb0c3',STILL:'#6aa8ff',MOTION:'#2fe3cf',ACTIVE:'#ffc24a'}[d.state]||'#9fb0c3';
+  $('srate').textContent=cs.live?`CSI: ${cs.rate} frames/s`:'CSI: none';
+  const ban=$('banner');
+  if(!cs.live){ban.classList.add('on');ban.innerHTML=d.backend==='mqtt'||d.backend==='labsim'
+     ?'No CSI frames are arriving. Flash the nodes with the CSI build of <code>firmware/rssi_node</code> and run the serial bridge at 921600 baud (see firmware/README.md). The RSSI pages keep working meanwhile.'
+     :`The ${esc(d.backend||'current')} backend has no CSI. Use <code>--backend mqtt</code> with CSI nodes, or <code>--backend labsim --lab lab.desk.json</code> to try this page.`}
+  else ban.classList.remove('on');
+
+  const pres=cs.presence||'–';
+  $('pres').textContent=pres;
+  $('pressub').textContent={moving:'someone is moving',empty:'no motion, no breathing, profile matches the empty room',
+    still:'the profile differs from the empty room: a still person (or something moved)',
+    'still (breathing)':'a still person: breathing detected',calibrating:'learning the empty room'}[pres]||'';
+  $('walltag').style.display=cs.through_wall?'':'none';
+  $('links').innerHTML=(cs.links||[]).map(l=>{const dv=l.dev_floor?(l.dev/l.dev_floor):null, b=l.breath||{};
+    return `<tr><td>${esc(l.link.replace('>',' → '))}${l.through_wall?' <span class="tag wall" style="margin:0">wall</span>':''}</td>
+    <td>${l.rate}</td><td><span class="bar"><i style="width:${Math.min(100,l.energy*100).toFixed(0)}%"></i></span> ${l.energy.toFixed(2)}</td>
+    <td>${dv===null?'–':dv.toFixed(1)+'×'}</td><td>${b.status==='ok'?b.bpm+'/min':esc(b.status||'–')}</td></tr>`}).join('')
+    ||'<tr><td colspan="5" style="color:var(--faint)">no CSI links</td></tr>';
+
+  const br=cs.breathing||{status:'no csi'};
+  if(br.status==='ok'){$('bpm').innerHTML=`${br.bpm} <small>breaths/min</small>`;
+    $('bsub').textContent=`from ${br.link.replace('>',' → ')}`;
+    const t=$('btag');t.style.display='';t.className='tag ok';t.textContent=`peak ${Math.round(br.conf*100)} % of band power${br.snr?` · ${br.snr}× empty room`:''}`;
+    drawWave(br.wave)}
+  else{$('bpm').textContent='–';$('bsub').textContent=(BSUB[br.status]||br.status)+(br.status==='warming'&&br.left?`: ${Math.ceil(br.left)} s more`:'');
+    $('btag').style.display='none';drawWave(null)}
+
+  const p=cs.posture||{status:'no csi'};
+  const lbl=p.status==='ok'?p.label:'';
+  $('post').textContent=lbl||'–';
+  $('postsub').textContent=p.status==='ok'?`${Math.round(p.conf*100)} % of nearest examples agree`:(PSUB[p.status]||p.status||'');
+  const key=Object.keys(FIG).find(k=>lbl.toLowerCase().includes(k));
+  $('fig').innerHTML=key?FIG[key]:'<circle cx="50" cy="50" r="30" stroke-dasharray="6 8" opacity=".35"/>';
+  const rb=$('recbox'),rec=p.recording;
+  if(rec){rb.classList.add('on');rb.textContent=`● recording "${rec.label}": ${Math.max(0,rec.left).toFixed(0)} s left, ${rec.n} examples so far`}
+  else if(rb.textContent.startsWith('●')) rb.classList.remove('on');
+  $('recbtn').disabled=!!rec||d.calibrating||!cs.live; $('stopbtn').disabled=!rec;
+  const tr=p.trained||{};
+  $('trained').innerHTML=Object.keys(tr).length?Object.entries(tr).map(([l,n])=>`<tr><td>${esc(l)}</td><td style="text-align:right">${n}${n<8?' <small style="color:var(--amber)">(need 8)</small>':''} <button data-l="${esc(l)}">forget</button></td></tr>`).join('')
+    :'<tr><td style="color:var(--faint)">no postures recorded yet</td><td></td></tr>';
+
+  // waterfall
+  Object.entries(cs.bins||{}).forEach(([n,rows])=>{const f=fall[n]||(fall[n]=[]); rows.forEach(r=>f.push(r)); while(f.length>FALL_S*10)f.shift()});
+  const sel=$('linksel'), names=Object.keys(fall).sort();
+  if(sel.options.length!==names.length){const cur=sel.value; sel.innerHTML=names.map(n=>`<option value="${esc(n)}">${esc(n.replace('>',' → '))}</option>`).join(''); if(names.includes(cur))sel.value=cur}
+  drawFall();
+}
+$('linksel').onchange=drawFall;
+const es=new EventSource('/api/stream');
+es.addEventListener('state',e=>{try{st=JSON.parse(e.data);render()}catch(_){}});
+addEventListener('resize',()=>st&&render());
+</script>
+</body>
+</html>
